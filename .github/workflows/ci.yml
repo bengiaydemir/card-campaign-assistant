@@ -1,0 +1,151 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Least privilege for the GITHUB_TOKEN: read-only, no job needs to write.
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: backend
+
+# Supply chain: every third-party action is pinned to a full commit SHA (tags can be moved,
+# as in the tj-actions/changed-files compromise), every image to a digest, and every tool to
+# an exact version. Dependabot (.github/dependabot.yml) proposes updates as reviewable PRs.
+
+jobs:
+  lint:
+    name: Lint & type check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.13"
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run ruff check --output-format=github .
+      - run: uv run ruff format --check .
+      - run: uv run mypy app tests alembic/env.py
+
+  security:
+    name: Security scans
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # full history: a secret removed in a later commit is still leaked
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.13"
+          enable-cache: true
+      - name: Secrets in git history (gitleaks)
+        working-directory: .
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo"
+          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git /repo --redact --no-banner
+      - name: Known vulnerabilities in dependencies (pip-audit)
+        run: |
+          uv export --frozen --all-groups --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit@2.10.1 --strict --disable-pip --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+      - name: Workflow security (zizmor)
+        working-directory: .
+        run: uvx zizmor@1.33.1 --offline .github/workflows
+
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    # Throwaway credentials for the ephemeral CI database (not secrets).
+    env:
+      ENVIRONMENT: test
+      DB_HOST: localhost
+      DB_NAME: campaigns
+      DB_APP_PASSWORD: ci-password-app
+      DB_MIGRATOR_PASSWORD: ci-password-migrator
+      DB_ADMIN_USER: postgres
+      DB_ADMIN_PASSWORD: ci-password
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.13"
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Provision roles and databases (least privilege)
+        run: uv run python -m app.db.provision
+      - name: Migrate the test database
+        run: uv run alembic -x target=test upgrade head
+      - run: uv run pytest --cov-report=xml
+
+  docker:
+    name: Docker build, scan & smoke test
+    runs-on: ubuntu-latest
+    needs: [lint, security, test]
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build production image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: backend
+          target: runtime
+          tags: card-campaign-assistant-backend:latest
+          load: true
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Scan image for vulnerabilities (Grype)
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: card-campaign-assistant-backend:latest
+          fail-build: true
+          severity-cutoff: high
+          # Fail only on issues that have a fix available: those are actionable.
+          only-fixed: true
+          output-format: table
+      - name: Start the production-like stack
+        run: |
+          cp .env.example .env
+          docker compose -f compose.yaml up -d --no-build --wait
+      - name: Smoke test
+        run: |
+          curl -fsS http://localhost:8000/health/ready
+          # Security headers are present and the server does not identify itself.
+          headers=$(curl -fsS -D - -o /dev/null http://localhost:8000/health)
+          echo "$headers" | grep -qi '^x-content-type-options: nosniff'
+          ! echo "$headers" | grep -qi '^server:'
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f compose.yaml logs
+      - name: Tear down
+        if: always()
+        run: docker compose -f compose.yaml down -v
