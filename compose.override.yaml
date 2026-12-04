@@ -1,0 +1,69 @@
+# Development overrides, loaded automatically by `docker compose up`.
+# Source code is bind-mounted and processes restart on file changes (hot reload).
+
+x-backend-dev: &backend-dev
+  build:
+    context: ./backend
+    target: dev
+  image: card-campaign-assistant-backend:dev
+  volumes:
+    - ./backend:/app
+  environment:
+    # Docker Desktop (Windows/macOS) does not forward file-change events from the host
+    # into containers, so the reloader polls instead.
+    WATCHFILES_FORCE_POLLING: "true"
+
+services:
+  db:
+    ports:
+      # Development only, for local DB tools. Loopback only: on 0.0.0.0 anyone on the same
+      # network (e.g. public Wi-Fi) could try the database password.
+      - "127.0.0.1:${DB_HOST_PORT:-5432}:5432"
+
+  db-init:
+    <<: *backend-dev
+
+  migrate:
+    <<: *backend-dev
+
+  api:
+    <<: *backend-dev
+    command: ["uvicorn", "--factory", "app.main:create_app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--no-server-header"]
+
+  # Test runner, started on demand: docker compose run --rm test
+  # It is the only dev container with every credential (provisioning and migration tests
+  # need them); the api container keeps only the app role, exactly as in production.
+  test:
+    <<: *backend-dev
+    profiles: ["test"]
+    # The test database is migrated to head first, so tests always run on the current schema.
+    command: ["sh", "-c", "alembic -x target=test upgrade head && pytest"]
+    # Same hardening as the other services (YAML anchors do not cross compose files).
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    environment:
+      ENVIRONMENT: test
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-campaigns}
+      DB_APP_USER: ${DB_APP_USER:-campaigns_app}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?DB_APP_PASSWORD is not set - copy .env.example to .env}
+      DB_MIGRATOR_USER: ${DB_MIGRATOR_USER:-campaigns_migrator}
+      DB_MIGRATOR_PASSWORD: ${DB_MIGRATOR_PASSWORD:?DB_MIGRATOR_PASSWORD is not set - copy .env.example to .env}
+      DB_ADMIN_USER: ${DB_ADMIN_USER:-postgres}
+      DB_ADMIN_PASSWORD: ${DB_ADMIN_PASSWORD:?DB_ADMIN_PASSWORD is not set - copy .env.example to .env}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  worker:
+    <<: *backend-dev
+    command: ["watchfiles", "--filter", "python", "python -m app.worker.main", "app"]

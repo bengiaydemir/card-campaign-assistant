@@ -1,0 +1,141 @@
+# Base (production-like) definition.
+#   Development:  docker compose up                 (also loads compose.override.yaml)
+#   Prod-like:    docker compose -f compose.yaml up  (immutable images, no bind mounts)
+#
+# Startup: db (healthy) -> db-init (roles, databases) -> migrate (schema) -> api + worker
+name: card-campaign-assistant
+
+# Container hardening shared by every service (defense in depth: if the app is compromised,
+# the attacker lands in a container that can do as little as possible).
+x-hardening: &hardening
+  # setuid binaries cannot raise privileges.
+  security_opt:
+    - no-new-privileges:true
+  # Caps the number of processes: a fork bomb cannot take the host down.
+  pids_limit: 256
+
+# Settings every backend process gets. Credentials are handed out per service instead of via a
+# shared env_file: the api and worker only ever see the app role's password, so a compromised
+# app process cannot use the migrator (DDL) or admin (superuser) credentials.
+x-backend-env: &backend-env
+  ENVIRONMENT: ${ENVIRONMENT:-development}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  CORS_ORIGINS: ${CORS_ORIGINS:-[]}
+  DB_HOST: db
+  DB_PORT: 5432
+  DB_NAME: ${DB_NAME:-campaigns}
+  DB_APP_USER: ${DB_APP_USER:-campaigns_app}
+  DB_APP_PASSWORD: ${DB_APP_PASSWORD:?DB_APP_PASSWORD is not set - copy .env.example to .env}
+
+x-migrator-env: &migrator-env
+  DB_MIGRATOR_USER: ${DB_MIGRATOR_USER:-campaigns_migrator}
+  DB_MIGRATOR_PASSWORD: ${DB_MIGRATOR_PASSWORD:?DB_MIGRATOR_PASSWORD is not set - copy .env.example to .env}
+
+x-backend: &backend
+  <<: *hardening
+  build:
+    context: ./backend
+    target: runtime
+  image: card-campaign-assistant-backend:latest
+  # The app needs no Linux capabilities at all (it runs as UID 1000 on port 8000).
+  cap_drop:
+    - ALL
+  # Immutable root filesystem: an attacker cannot drop tools or modify code in place.
+  # /tmp is the only writable path (worker heartbeat), in memory and non-executable.
+  read_only: true
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=16m
+  environment:
+    <<: *backend-env
+
+services:
+  db:
+    <<: *hardening
+    # Pinned by digest (see backend/Dockerfile); Dependabot proposes updates.
+    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    # The entrypoint starts as root only to fix data-dir ownership, then drops to the
+    # postgres user: these are the only capabilities it needs for that.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    environment:
+      # The image's superuser. Only the db-init job connects with it.
+      POSTGRES_USER: ${DB_ADMIN_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?DB_ADMIN_PASSWORD is not set - copy .env.example to .env}
+    volumes:
+      # PostgreSQL 18+ images keep data in a versioned subfolder (/var/lib/postgresql/18/docker),
+      # so the volume is mounted one level up; this also makes major-version upgrades
+      # (pg_upgrade --link) possible within one volume.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # One-shot job: creates/updates the roles and databases (least privilege, see
+  # app/db/provision.py), then exits. The only container that gets the admin password.
+  # Idempotent, so it runs on every start and keeps passwords and grants in sync with .env.
+  db-init:
+    <<: *backend
+    command: ["python", "-m", "app.db.provision"]
+    environment:
+      <<: [*backend-env, *migrator-env]
+      DB_ADMIN_USER: ${DB_ADMIN_USER:-postgres}
+      DB_ADMIN_PASSWORD: ${DB_ADMIN_PASSWORD:?DB_ADMIN_PASSWORD is not set - copy .env.example to .env}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  # One-shot job: applies migrations as the schema owner, then exits. The API starts only
+  # after it succeeds, so it never runs against an outdated schema and replicas never race.
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      <<: [*backend-env, *migrator-env]
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    restart: "no"
+
+  api:
+    <<: *backend
+    ports:
+      # Bound to loopback only: Docker publishes on 0.0.0.0 by default, which would expose
+      # the API to the whole network. In production a TLS-terminating reverse proxy sits in front.
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    restart: unless-stopped
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker.main"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.worker.healthcheck"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  pgdata:
