@@ -1,0 +1,5 @@
+# Normalize line endings to LF in the repository. Critical on Windows: a shell script
+# checked out with CRLF fails inside Linux containers ("/bin/sh^M: bad interpreter").
+* text=auto eol=lf
+*.png binary
+*.jpg binary
