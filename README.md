@@ -1,0 +1,209 @@
+# Card Campaign Assistant
+
+Turkish banks run a large number of credit card campaigns, and keeping track of them is hard.
+This app looks at the cards a user owns and recommends the **most rewarding merchant + card
+combination** for a purchase.
+
+> *"Spor ayakkabı almak istiyorum, 3.000 TL civarı."* (I want to buy running shoes, around 3,000 TL.)
+> → **Decathlon + Bonus:** 300 TL in points (min. spend 2,500 TL, valid until 31 December)
+
+1. An LLM turns the free-text request into structured data (category, amount, eligible merchants).
+2. Active campaigns on the user's cards are matched against those merchants and categories.
+3. The real benefit of each option is calculated (discount/points, minimum spend, cap, channel, dates).
+4. Options are ranked and returned with the reasoning behind them.
+
+The project is built **secure by design**: see [Security](#security) and the
+[threat model](docs/threat-model.md).
+
+## Status
+
+| Stage | Scope | Status |
+|---|---|---|
+| 0 | Repo skeleton, Docker, CI, health checks, security baseline | ✅ |
+| 1 | Data model, seed data, recommendation engine + tests | ⏳ |
+| 2 | LLM adapter (mock + free provider), recommendation endpoint, JWT, rate limiting | |
+| 3 | Campaign collection worker, LLM extraction of rules from campaign text | |
+| 4 | Next.js frontend, campaign expiry reminders | |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    user([User]) -->|HTTP / JSON| api
+
+    subgraph docker[docker compose]
+        api["api<br/>FastAPI + Uvicorn"]
+        worker["worker<br/>campaign collection"]
+        dbinit["db-init<br/>roles + databases<br/>(one-shot)"]
+        migrate["migrate<br/>alembic upgrade head<br/>(one-shot)"]
+        db[("db<br/>PostgreSQL 18")]
+    end
+
+    api -->|app role| db
+    worker -->|app role| db
+    dbinit -->|admin role| db
+    migrate -->|migrator role| db
+    worker -.->|later stage| banks[[Bank campaign pages]]
+    api -.->|later stage| llm[[LLM provider<br/>adapter]]
+```
+
+**Startup order:** `db` becomes healthy → `db-init` creates/updates the roles and databases →
+`migrate` upgrades the schema → `api` and `worker` start.
+
+### Layers (`backend/app`)
+
+| Folder | Responsibility |
+|---|---|
+| `api/` | HTTP layer: routers and dependencies. No business logic. |
+| `services/` | Orchestration of business logic. |
+| `repositories/` | Database access; every query lives here. |
+| `models/` | SQLAlchemy ORM models. |
+| `schemas/` | Pydantic request/response schemas (independent of the ORM). |
+| `core/` | Settings, logging, error handling, security headers, (later) JWT. |
+| `db/` | Engine, session, declarative base, role provisioning. |
+| `worker/` | Background process (same image as the API, separate container). |
+| `engine/` *(Stage 1)* | Recommendation/calculation engine: framework-free, pure Python. |
+
+## Getting started
+
+The project runs in two ways. The code is identical in both; only the source of the settings
+changes: in Docker the environment variables come from the compose file, locally from the
+`.env` file in the repo root.
+
+| | With Docker | Locally (without Docker) |
+|---|---|---|
+| When | Closest to production, one-command setup | Fast iteration, IDE debugger |
+| Requirements | Docker Desktop | uv, PostgreSQL 18 |
+| Database | `db` container (persisted in a volume) | PostgreSQL installed on the machine |
+
+### With Docker
+
+Requirements: [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Compose v2.24+).
+
+```bash
+cp .env.example .env      # adjust values if needed
+docker compose up --build
+```
+
+| URL | Description |
+|---|---|
+| http://localhost:8000/health | Liveness: is the process up |
+| http://localhost:8000/health/ready | Readiness: is the database reachable |
+| http://localhost:8000/docs | OpenAPI / Swagger (disabled in production) |
+
+`docker compose up` also loads `compose.override.yaml` automatically: the code is bind-mounted
+and the api and worker restart on changes (hot reload). To run the production-like image
+without bind mounts: `docker compose -f compose.yaml up --build`.
+
+### Locally (without Docker)
+
+Requirements: [uv](https://docs.astral.sh/uv/) and [PostgreSQL 18](https://www.postgresql.org/download/).
+No separate Python install is needed: `uv` reads `.python-version` and downloads Python 3.12 itself.
+
+```bash
+cp .env.example .env                       # DB_HOST defaults to localhost
+cd backend
+uv sync                                    # virtualenv + dependencies (exactly as in uv.lock)
+uv run python -m app.db.provision          # roles + dev and test databases (idempotent)
+uv run alembic upgrade head                # applies migrations as the migrator role
+
+# Each in its own terminal:
+uv run uvicorn --factory app.main:create_app --reload   # API: http://localhost:8000
+uv run python -m app.worker.main                        # worker
+```
+
+Provisioning connects as the PostgreSQL superuser (`DB_ADMIN_USER`, default `postgres`). For
+a local install you can leave `DB_ADMIN_PASSWORD` out of `.env`: it is then asked for
+interactively and never stored. Running it again re-syncs passwords and grants with `.env`.
+
+> The Docker `db` container also publishes port 5432. To run both side by side, change
+> `DB_HOST_PORT` in `.env` (e.g. to 5433).
+
+### Tests and quality checks
+
+```bash
+# In Docker (recommended): migrates the separate <DB_NAME>_test database, then runs pytest
+docker compose run --rm test
+
+# Or locally, against a provisioned database
+cd backend
+uv run ruff check . && uv run ruff format --check .
+uv run mypy app tests alembic/env.py
+uv run alembic -x target=test upgrade head
+uv run pytest
+uv run pytest -m "not integration" --no-cov   # quick run, no database needed
+```
+
+The `test` service is the only container with every database credential (provisioning and
+migration tests need them). The `api` container keeps only the app role, as in production.
+
+Pre-commit hooks: `cd backend && uv run pre-commit install --config ../.pre-commit-config.yaml`
+
+### Migrations
+
+```bash
+docker compose run --rm migrate alembic revision --autogenerate -m "add campaign tables"
+docker compose run --rm migrate
+```
+
+## Tech stack
+
+Python 3.12 · FastAPI · Pydantic v2 · pydantic-settings · SQLAlchemy 2 (async) + asyncpg ·
+Alembic · PostgreSQL 18 · uv · Ruff · mypy (strict) · pytest + pytest-asyncio + coverage ·
+pre-commit · Docker (multi-stage) · GitHub Actions · Dependabot · gitleaks · pip-audit ·
+Grype · zizmor
+
+## Design decisions
+
+- **Dependency management with uv.** `uv.lock` gives reproducible installs and uv is many times faster than pip/Poetry. The Docker build uses the same lockfile (`uv sync --frozen`), so the local environment, CI and the image all run identical versions.
+- **Application factory (`create_app`).** There is no module-level global `app`. The engine and settings live on `app.state`, so every test can build an isolated app with its own settings.
+- **Separate liveness and readiness.** `/health` does not touch the database, so a database outage never makes the orchestrator restart a healthy API container. `/health/ready` reports whether the app can serve traffic.
+- **Three database roles.** The API and worker connect as an app role that can only read and write rows. Schema changes run as a separate migrator role that owns the schema, and the superuser is used only by the one-shot provisioning job. An SQL injection in the API therefore cannot change the schema, read other databases or run OS commands, and integration tests assert exactly that.
+- **Provisioning and migrations as one-shot services.** Running them in the API entrypoint would give the API container more powerful credentials and let several replicas race on the same migration. With `service_completed_successfully` the API never starts against an outdated schema. Provisioning is idempotent, so it runs on every start and keeps roles in sync with `.env`.
+- **One image, separate containers for API and worker.** Models and code are shared, but slow scraping and LLM jobs can never block API requests. When Playwright is added, the worker gets its own build target so the API image stays small.
+- **Multi-stage Dockerfile.** The final image contains no uv, pip, compilers or dev tools. It runs as a non-root user (UID 1000), the code is owned by root, and there is a healthcheck. The dependency layer is copied before the code, so a code change does not reinstall packages.
+- **Separate test database.** Tests always connect to `<DB_NAME>_test` and never touch development data. Simpler than Testcontainers, because no Docker socket is needed inside the container. In CI the same database runs as a GitHub Actions service container.
+- **Runs with and without Docker.** The app reads its settings only from environment variables and does not know where it runs (12-factor). Docker provides a production-like environment and the path to deployment; running locally gives fast iteration and a debugger. The same provisioning module serves Docker, CI and local setups.
+- **PostgreSQL 18.** Mature (several patch releases) and supported until 2030; brings native `uuidv7()` for time-ordered primary keys, asynchronous I/O and SCRAM-only password authentication by default.
+- **Windows compatibility.** `.gitattributes` enforces LF line endings (shell scripts with CRLF fail inside Linux containers). Docker Desktop does not forward file-change events into containers, so hot reload uses polling.
+
+## Security
+
+Threats are identified before each stage and the controls ship with the feature, not after
+it. The full analysis (data flows, trust boundaries, STRIDE, accepted risks) is in
+[docs/threat-model.md](docs/threat-model.md); how to report a vulnerability is in
+[SECURITY.md](SECURITY.md).
+
+### In place (Stage 0)
+
+| Area | Control | Threat it addresses |
+|---|---|---|
+| Configuration | No default passwords; `SecretStr` masks them in logs and reprs | Secrets in code, secrets leaking into logs |
+| Configuration | In production the app refuses to start with a placeholder or short (< 16 chars) password, or with non-HTTPS CORS origins | Shipping development defaults to production |
+| CORS | Explicit origins only (`*` and `null` are rejected at startup); credentials disabled | Cross-site requests from a victim's browser |
+| HTTP | `nosniff`, `X-Frame-Options: DENY`, `CSP: default-src 'none'`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`; HSTS in production | MIME sniffing, clickjacking, personal data cached in shared caches |
+| HTTP | No `Server` header (uvicorn `--no-server-header`); Swagger/OpenAPI disabled in production | Fingerprinting and attack-surface discovery |
+| Errors | Unhandled exceptions return a fixed generic message; details go only to server logs | Information disclosure via stack traces |
+| Database | App / migrator / admin roles; the app role has DML only, no DDL, no superuser (tested) | SQL injection escalating to schema changes or OS commands |
+| Database | Credentials handed out per container; api and worker never see migrator or admin passwords | A compromised app process reusing stronger credentials |
+| Database | `statement_timeout` and `idle_in_transaction_session_timeout` on the app role | Runaway or malicious queries holding the database |
+| Database | PostgreSQL 18 with SCRAM-SHA-256 password authentication | Password hash replay (MD5 is deprecated in PG 18) |
+| Containers | Non-root user, `cap_drop: ALL`, read-only root filesystem (`/tmp` as `noexec` tmpfs), `no-new-privileges`, PID limit; database keeps only five capabilities | Post-exploitation: persistence, privilege escalation, fork bombs |
+| Containers | Code owned by root in the image; no pip, uv or compilers at runtime | Code tampering, tools for an attacker |
+| Network | Published ports bound to `127.0.0.1` only (Docker defaults to `0.0.0.0`) | Exposing the API/database to the local network |
+| Supply chain | Actions pinned to commit SHAs, images to digests, tools to exact versions; Dependabot with a 7-day cooldown | Moved tags (e.g. tj-actions), freshly published malicious releases |
+| Supply chain | CI: gitleaks (full history), pip-audit, Grype image scan, zizmor; read-only `GITHUB_TOKEN`, no persisted credentials | Leaked secrets, vulnerable dependencies and images, insecure workflows |
+| Code | Ruff `S` (bandit) rules, mypy strict, gitleaks in pre-commit | Common insecure patterns, type confusion, secrets before commit |
+
+### Planned, by stage
+
+| Stage | Feature | Threats to design for |
+|---|---|---|
+| 1 | Data model, engine | IDOR (every query scoped to the user), integrity and bounds of campaign rules |
+| 2 | JWT login, LLM endpoint | Credential stuffing/brute force, token theft and lifetime, prompt injection, LLM cost exhaustion (rate limits), output validation, audit logging |
+| 3 | Campaign scraper | SSRF, malicious content in scraped pages (stored prompt injection), robots.txt/ToS compliance |
+| 4 | Frontend | XSS, token storage in the browser, CSP for the web app |
+
+### Known workarounds
+
+- `opentelemetry-api<1.46` constraint (`backend/pyproject.toml`): FastAPI 0.165 calls an API that changed in OpenTelemetry 1.46 with the old signature. To be removed once FastAPI ships a compatible release.
