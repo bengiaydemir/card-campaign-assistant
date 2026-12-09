@@ -3,11 +3,20 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import func, insert, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Bank, Campaign, Category, Channel, Merchant, RewardType
+from app.models import (
+    Bank,
+    Campaign,
+    Card,
+    Category,
+    Channel,
+    Merchant,
+    RewardType,
+    campaign_cards,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -50,6 +59,9 @@ def make_campaign(bank: Bank, merchant: Merchant, **overrides: Any) -> Campaign:
         "channel": Channel.ANY,
         "starts_at": date(2026, 12, 1),
         "ends_at": date(2026, 12, 31),
+        # example.com is reserved for documentation: tests never point at a real bank.
+        "source_url": "https://example.com/campaigns/test",
+        "requires_enrollment": True,
     }
     return Campaign(**(fields | overrides))
 
@@ -93,6 +105,16 @@ async def test_valid_campaign_is_saved(
             {"ends_at": date(2026, 11, 30)}, "ck_campaigns_valid_date_range", id="ends-before-start"
         ),
         pytest.param({"bank_id": -1}, "fk_campaigns_bank_id_banks", id="unknown-bank"),
+        pytest.param(
+            {"source_url": "http://example.com/campaigns/test"},
+            "ck_campaigns_source_url_https",
+            id="plain-http-source",
+        ),
+        pytest.param(
+            {"source_url": "javascript:alert(1)"},
+            "ck_campaigns_source_url_https",
+            id="javascript-source",
+        ),
     ],
 )
 async def test_invalid_campaign_is_rejected(
@@ -146,3 +168,94 @@ async def test_boundary_campaign_is_accepted(
     await session.flush()
 
     assert campaign.id is not None
+
+
+# ---------------------------------------------------------------- campaign_cards
+
+
+@pytest.fixture
+async def card(session: AsyncSession, bank: Bank) -> Card:
+    card = Card(bank_id=bank.id, name="Test Card")
+    session.add(card)
+    await session.flush()
+    return card
+
+
+@pytest.fixture
+async def campaign(session: AsyncSession, bank: Bank, merchant: Merchant) -> Campaign:
+    campaign = make_campaign(bank, merchant)
+    session.add(campaign)
+    await session.flush()
+    return campaign
+
+
+@pytest.fixture
+async def other_bank_card(session: AsyncSession) -> Card:
+    other_bank = Bank(name="Other Bank")
+    session.add(other_bank)
+    await session.flush()
+    card = Card(bank_id=other_bank.id, name="Other Card")
+    session.add(card)
+    await session.flush()
+    return card
+
+
+async def link(session: AsyncSession, campaign: Campaign, card: Card, bank_id: int) -> None:
+    await session.execute(
+        insert(campaign_cards).values(campaign_id=campaign.id, card_id=card.id, bank_id=bank_id)
+    )
+
+
+async def count_links(session: AsyncSession) -> int:
+    return await session.scalar(select(func.count()).select_from(campaign_cards)) or 0
+
+
+async def test_card_of_same_bank_can_be_linked(
+    session: AsyncSession, campaign: Campaign, card: Card
+) -> None:
+    await link(session, campaign, card, bank_id=campaign.bank_id)
+
+    assert await count_links(session) == 1
+
+
+# Whichever bank_id the link claims, one of the two composite foreign keys fails: there is
+# no value that lets a campaign be linked to another bank's card.
+@pytest.mark.parametrize(
+    ("claimed_bank", "constraint"),
+    [
+        pytest.param("campaign", "fk_campaign_cards_card_id_cards", id="bank-of-campaign"),
+        pytest.param("card", "fk_campaign_cards_campaign_id_campaigns", id="bank-of-card"),
+    ],
+)
+async def test_card_of_another_bank_cannot_be_linked(
+    session: AsyncSession,
+    campaign: Campaign,
+    other_bank_card: Card,
+    claimed_bank: str,
+    constraint: str,
+) -> None:
+    bank_id = campaign.bank_id if claimed_bank == "campaign" else other_bank_card.bank_id
+
+    with pytest.raises(IntegrityError, match=constraint):
+        await link(session, campaign, other_bank_card, bank_id=bank_id)
+
+
+async def test_deleting_campaign_removes_its_links(
+    session: AsyncSession, campaign: Campaign, card: Card
+) -> None:
+    await link(session, campaign, card, bank_id=campaign.bank_id)
+
+    await session.delete(campaign)
+    await session.flush()
+
+    assert await count_links(session) == 0
+
+
+async def test_linked_card_cannot_be_deleted(
+    session: AsyncSession, campaign: Campaign, card: Card
+) -> None:
+    await link(session, campaign, card, bank_id=campaign.bank_id)
+
+    await session.delete(card)
+    with pytest.raises(IntegrityError, match="fk_campaign_cards_card_id_cards"):
+        await session.flush()

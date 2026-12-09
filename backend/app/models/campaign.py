@@ -2,7 +2,19 @@ import enum
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint, Date, Enum, ForeignKey, Numeric, String
+from sqlalchemy import (
+    CheckConstraint,
+    Column,
+    Date,
+    Enum,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Integer,
+    Numeric,
+    String,
+    Table,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -51,6 +63,11 @@ class Campaign(Base):
         CheckConstraint("min_spend IS NULL OR min_spend > 0", name="min_spend_positive"),
         CheckConstraint("max_reward IS NULL OR max_reward > 0", name="max_reward_positive"),
         CheckConstraint("ends_at >= starts_at", name="valid_date_range"),
+        # The app shows this as a link: only https, so a javascript: or data: URL can never
+        # reach a user's browser even if bad data gets into the table.
+        CheckConstraint("source_url LIKE 'https://%'", name="source_url_https"),
+        # Target of campaign_cards' composite foreign key (see card.py for the same pattern).
+        UniqueConstraint("id", "bank_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -73,3 +90,29 @@ class Campaign(Base):
     # Inclusive on both ends, as banks announce them ("1-31 December").
     starts_at: Mapped[date] = mapped_column(Date)
     ends_at: Mapped[date] = mapped_column(Date)
+
+    # Where the terms were read, so every campaign can be checked against its source.
+    source_url: Mapped[str] = mapped_column(String(500))
+    # Most bank campaigns pay nothing unless the customer joins (app, SMS) before spending:
+    # the recommendation must say so.
+    requires_enrollment: Mapped[bool]
+
+
+# Which cards a campaign is valid on: banks often exclude some of their own cards (business,
+# debit, co-branded). bank_id is repeated here so that both foreign keys can include it: the
+# database itself then rejects linking a campaign to another bank's card.
+campaign_cards = Table(
+    "campaign_cards",
+    Base.metadata,
+    Column("campaign_id", Integer, primary_key=True),
+    Column("card_id", Integer, primary_key=True, index=True),
+    Column("bank_id", Integer, nullable=False),
+    # A link means nothing without its campaign, so it goes with it.
+    ForeignKeyConstraint(
+        ["campaign_id", "bank_id"], ["campaigns.id", "campaigns.bank_id"], ondelete="CASCADE"
+    ),
+    # A card that campaigns still point at cannot be deleted by accident.
+    ForeignKeyConstraint(
+        ["card_id", "bank_id"], ["cards.id", "cards.bank_id"], ondelete="RESTRICT"
+    ),
+)
