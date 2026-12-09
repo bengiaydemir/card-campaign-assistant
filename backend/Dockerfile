@@ -16,6 +16,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     VIRTUAL_ENV=/opt/venv \
     PATH="/opt/venv/bin:$PATH"
+# Debian security fixes can land before the official image is rebuilt: install them at build
+# time so an already-fixed CVE never ships. Trade-off: builds are no longer bit-for-bit
+# reproducible, because each build takes the day's latest patched packages.
+RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
+ && rm -rf /var/lib/apt/lists/*
 # Fixed UID/GID so file ownership is predictable across environments.
 RUN groupadd --system --gid 1000 app \
  && useradd --system --uid 1000 --gid app --create-home --home-dir /home/app app
