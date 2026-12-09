@@ -127,6 +127,9 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          # The base stage installs the day's Debian security updates: never reuse it from
+          # cache, or a stale layer would keep shipping CVEs fixed since it was built.
+          no-cache-filters: base
       - name: Scan image for vulnerabilities (Grype)
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
