@@ -113,6 +113,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Created first: compose.yaml requires the passwords, so without .env the always-run
+      # steps below (logs, tear down) fail too whenever an earlier step does.
+      - name: Create .env from the example
+        run: cp .env.example .env
       - name: Build production image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -133,9 +137,7 @@ jobs:
           only-fixed: true
           output-format: table
       - name: Start the production-like stack
-        run: |
-          cp .env.example .env
-          docker compose -f compose.yaml up -d --no-build --wait
+        run: docker compose -f compose.yaml up -d --no-build --wait
       - name: Smoke test
         run: |
           curl -fsS http://localhost:8000/health/ready
