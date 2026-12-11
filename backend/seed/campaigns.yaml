@@ -1,0 +1,126 @@
+# Real campaigns, read by hand from each bank's own page on 2026-12-12 (source_url).
+# They expire: this file is development and demo data, and tests never depend on it.
+#
+# Fields:
+#   merchant | category  exactly one target
+#   reward               calc: percent | fixed; payout: points | cashback | discount;
+#                        value: % or TL (1 point = 1 TL for Bonus, MaxiPuan, chip-para)
+#   min_spend            omit for no minimum; per_transaction: true = "tek seferde",
+#                        false = spending adds up ("toplamda")
+#   max_reward           TL per customer; omit for no cap. Above reward.value means the
+#                        reward repeats ("her 1.500 TL'ye 100 TL, toplam 500 TL")
+#   cards                a list of card names, "all", or {all_except: [names]}
+#
+# Kept out on purpose (see the source page): app-only extras ("BonusFlaş ile +50 TL",
+# "QR ile +20 TL", "Maximum Mobil'den +%10"), "first purchase only" and "one reward per
+# merchant per day" rules, installments and tiered rewards.
+
+# ------------------------------------------------------------------ Garanti BBVA
+
+- bank: Garanti BBVA
+  title: "Market alışverişinize 1.250 TL, BonusFlaş ile ödemeye 1.300 TL bonus!"
+  category: Market
+  reward: {calc: fixed, payout: points, value: 1250}
+  min_spend: {amount: 30000, per_transaction: true}
+  max_reward: 1250
+  channel: any
+  starts_at: 2026-12-01
+  ends_at: 2026-12-31
+  requires_enrollment: true   # BonusFlaş "Hemen Katıl" or SMS BONUSMARKET to 3340
+  cards: {all_except: [Altın Bonus, Bonus Flexi]}
+  source_url: https://www.bonus.com.tr/kampanyalar/bonus-alisveris-market-kampanyalari
+
+- bank: Garanti BBVA
+  title: "Restoran harcamalarınıza 500 TL, Mobil Temassız veya QR ile ödemeye 600 TL bonus!"
+  category: Restoran
+  reward: {calc: fixed, payout: points, value: 100}
+  min_spend: {amount: 1500, per_transaction: true}
+  max_reward: 500
+  channel: any
+  starts_at: 2026-12-01
+  ends_at: 2026-12-31
+  requires_enrollment: true   # BonusFlaş "Hemen Katıl"
+  cards: {all_except: [Altın Bonus, Bonus Flexi]}
+  source_url: https://www.bonus.com.tr/kampanyalar/bonus-restoran-bf-kampanyalari
+
+- bank: Garanti BBVA
+  title: "Giyim, ayakkabı ve çanta alışverişlerinize toplam 1.500 TL bonus!"
+  category: Giyim
+  reward: {calc: fixed, payout: points, value: 120}
+  min_spend: {amount: 3000, per_transaction: true}
+  max_reward: 1500
+  channel: any
+  starts_at: 2026-12-01
+  ends_at: 2026-12-31
+  requires_enrollment: true   # BonusFlaş "Hemen Katıl" or SMS GIYIM to 3340
+  cards: {all_except: [Altın Bonus, Bonus Flexi]}
+  source_url: https://www.bonus.com.tr/kampanyalar/bonus-giyim-canta-kampanya
+
+- bank: Garanti BBVA
+  title: "Shell Recharge'da 500 TL ve üzeri alışverişe %50 bonus!"
+  merchant: Shell Recharge
+  reward: {calc: percent, payout: points, value: 50}
+  min_spend: {amount: 500, per_transaction: true}
+  max_reward: 750
+  channel: online             # Shell Recharge app only
+  starts_at: 2026-12-01
+  ends_at: 2026-12-31
+  requires_enrollment: true   # BonusFlaş "Hemen Katıl" + Shell Recharge app registration
+  cards: [Bonus, Bonus Genç, Money Bonus]
+  source_url: https://www.bonus.com.tr/kampanyalar/shell-recharge-bonus-kampanyasi
+
+# ------------------------------------------------------------------ İş Bankası
+
+- bank: İş Bankası
+  title: "FLO'da 300 TL MaxiPuan!"
+  merchant: FLO
+  reward: {calc: fixed, payout: points, value: 300}
+  min_spend: {amount: 2500, per_transaction: true}
+  max_reward: 300
+  channel: any                # FLO stores and flo.com.tr
+  starts_at: 2026-12-01
+  ends_at: 2026-12-31
+  requires_enrollment: true   # Maximum Mobil or İşCep "KATIL"
+  cards: {all_except: [Maxipara]}
+  source_url: https://www.maximum.com.tr/kampanyalar/flo-maxipuan-kampanyasi
+
+- bank: İş Bankası
+  title: "adL'de 750 TL MaxiPuan!"
+  merchant: adL
+  reward: {calc: fixed, payout: points, value: 750}
+  min_spend: {amount: 10000, per_transaction: true}
+  max_reward: 750
+  channel: any                # adL stores and adl.com.tr
+  starts_at: 2026-12-01
+  ends_at: 2026-12-31
+  requires_enrollment: true   # Maximum Mobil or İşCep "KATIL"
+  cards: {all_except: [Maxipara]}
+  source_url: https://www.maximum.com.tr/kampanyalar/adl-maxipuan-kampanyasi
+
+# ------------------------------------------------------------------ Akbank
+
+- bank: Akbank
+  title: "Axess'e Özel Madame Coco'da 400 TL chip-para!"
+  merchant: Madame Coco
+  reward: {calc: fixed, payout: points, value: 400}
+  min_spend: {amount: 3500, per_transaction: true}
+  max_reward: 400
+  channel: any                # Madame Coco stores and madamecoco.com
+  starts_at: 2026-12-01
+  ends_at: 2026-12-31
+  requires_enrollment: true   # Juzdan "Hemen Katıl" or SMS MADAMECOCO to 4566
+  cards: all                  # Bank'O Card Axess is excluded, but it is Odea Bank's card
+  source_url: https://www.axess.com.tr/axess/kampanyalar/axesse-ozel-madame-cocoda-400-tl-chip-para
+
+- bank: Akbank
+  title: "Axess ile Market ve Gıda Alışverişlerinize 1.000 TL Chip-para Fırsatı"
+  category: Market
+  reward: {calc: fixed, payout: points, value: 100}
+  min_spend: {amount: 3000, per_transaction: true}
+  max_reward: 1000
+  channel: any
+  starts_at: 2026-12-01
+  ends_at: 2026-12-31
+  requires_enrollment: true   # Juzdan "Hemen Katıl" or SMS MARKET to 4566
+  cards: [Axess]
+  source_url: https://www.axess.com.tr/axess/kampanyalar/axess-ile-market-ve-gida-alisverislerinize-1000-tl-chip-para-firsati

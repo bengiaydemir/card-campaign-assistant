@@ -1,0 +1,17 @@
+# Spending categories and the merchants that campaigns.yaml targets by name.
+# A category can have no merchants: category-wide campaigns target the category itself.
+
+- name: Market
+  merchants: []
+
+- name: Restoran
+  merchants: []
+
+- name: Giyim
+  merchants: [FLO, adL]
+
+- name: Ev & Yaşam
+  merchants: [Madame Coco]
+
+- name: Akaryakıt & Şarj
+  merchants: [Shell Recharge]

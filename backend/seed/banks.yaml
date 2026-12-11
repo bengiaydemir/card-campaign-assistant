@@ -1,0 +1,32 @@
+# Banks and the individual (non-business) card products campaigns refer to by name.
+# Card names come from the eligibility sentences of the campaign pages in campaigns.yaml.
+# Business/commercial cards are out of scope: the app advises individual users.
+
+- name: Garanti BBVA
+  cards:
+    - Bonus
+    - Money Bonus
+    - Bonus Genç
+    - Flexi
+    - Paracard Bonus
+    - Altın Bonus
+    - Bonus Flexi
+
+- name: İş Bankası
+  cards:
+    - Maximum
+    - Maximiles
+    - Maximiles Black
+    - MercedesCard
+    - İş'te Üniversiteli
+    - Maximum Pati Kart
+    - Maximum Genç
+    - Bankamatik Kartı
+    - Maxipara
+
+- name: Akbank
+  cards:
+    - Axess
+    - Wings
+    - Free
+    - Akbank Kart
