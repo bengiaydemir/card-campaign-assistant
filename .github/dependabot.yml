@@ -21,6 +21,12 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # Python minor upgrades (3.12 -> 3.13) change the interpreter that pyproject.toml,
+    # .python-version and uv.lock are pinned to, so they are done by hand in one go.
+    # Patch and digest updates of the 3.12 image still arrive here.
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   - package-ecosystem: docker-compose
     directory: /
