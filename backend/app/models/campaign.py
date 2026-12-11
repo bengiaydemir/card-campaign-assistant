@@ -23,10 +23,21 @@ from app.db.base import Base
 MONEY = Numeric(12, 2)
 
 
-class RewardType(enum.StrEnum):
-    PERCENT_DISCOUNT = "percent_discount"
-    FIXED_CASHBACK = "fixed_cashback"
+# How the reward is computed and how it is paid are independent: banks offer "%10 bonus"
+# (percent, paid in points), "%10 nakit iade" (percent, cashback), "400 TL chip-para"
+# (fixed, points) and "600 TL indirim" (fixed, discount).
+class RewardCalc(enum.StrEnum):
+    PERCENT = "percent"
+    FIXED = "fixed"
+
+
+class Payout(enum.StrEnum):
+    # Bonus, Worldpuan, MaxiPuan, chip-para: 1 point is spent as 1 TL, so the value is in TL.
     POINTS = "points"
+    # Credited to the card balance or the statement.
+    CASHBACK = "cashback"
+    # Taken off the price at checkout.
+    DISCOUNT = "discount"
 
 
 class Channel(enum.StrEnum):
@@ -56,11 +67,16 @@ class Campaign(Base):
         CheckConstraint("num_nonnulls(merchant_id, category_id) = 1", name="one_target"),
         CheckConstraint("reward_value > 0", name="reward_value_positive"),
         CheckConstraint(
-            "reward_type <> 'percent_discount' OR reward_value <= 100",
+            "reward_calc <> 'percent' OR reward_value <= 100",
             name="percent_at_most_100",
         ),
         # NULL means "no minimum" / "no cap"; 0 is rejected so there is only one way to say it.
         CheckConstraint("min_spend IS NULL OR min_spend > 0", name="min_spend_positive"),
+        # Per-transaction vs cumulative only means something when there is a minimum.
+        CheckConstraint(
+            "(min_spend IS NULL) = (min_spend_per_transaction IS NULL)",
+            name="min_spend_scope_matches",
+        ),
         CheckConstraint("max_reward IS NULL OR max_reward > 0", name="max_reward_positive"),
         CheckConstraint("ends_at >= starts_at", name="valid_date_range"),
         # The app shows this as a link: only https, so a javascript: or data: URL can never
@@ -81,9 +97,15 @@ class Campaign(Base):
         ForeignKey("categories.id", ondelete="RESTRICT"), index=True
     )
 
-    reward_type: Mapped[RewardType] = mapped_column(_enum_column(RewardType, "reward_type"))
+    reward_calc: Mapped[RewardCalc] = mapped_column(_enum_column(RewardCalc, "reward_calc"))
+    payout: Mapped[Payout] = mapped_column(_enum_column(Payout, "payout"))
+    # A percentage when reward_calc is percent, otherwise TL.
     reward_value: Mapped[Decimal] = mapped_column(MONEY)
     min_spend: Mapped[Decimal | None] = mapped_column(MONEY)
+    # True: one transaction must reach min_spend ("tek seferde"); False: spending adds up
+    # ("toplamda"). A reward that repeats ("her 3.000 TL'ye 100 TL, en fazla 1.000 TL") is
+    # fixed + per transaction + max_reward above reward_value.
+    min_spend_per_transaction: Mapped[bool | None]
     max_reward: Mapped[Decimal | None] = mapped_column(MONEY)
     channel: Mapped[Channel] = mapped_column(_enum_column(Channel, "channel"))
 

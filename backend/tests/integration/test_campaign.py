@@ -14,7 +14,8 @@ from app.models import (
     Category,
     Channel,
     Merchant,
-    RewardType,
+    Payout,
+    RewardCalc,
     campaign_cards,
 )
 
@@ -52,9 +53,11 @@ def make_campaign(bank: Bank, merchant: Merchant, **overrides: Any) -> Campaign:
         "title": "10% off at Test Market",
         "merchant_id": merchant.id,
         "category_id": None,
-        "reward_type": RewardType.PERCENT_DISCOUNT,
+        "reward_calc": RewardCalc.PERCENT,
+        "payout": Payout.DISCOUNT,
         "reward_value": Decimal("10.00"),
         "min_spend": None,
+        "min_spend_per_transaction": None,
         "max_reward": None,
         "channel": Channel.ANY,
         "starts_at": date(2026, 12, 1),
@@ -75,11 +78,11 @@ async def test_valid_campaign_is_saved(
 
     stored = (
         await session.execute(
-            text("SELECT reward_type, channel, reward_value FROM campaigns WHERE id = :id"),
+            text("SELECT reward_calc, payout, channel, reward_value FROM campaigns WHERE id = :id"),
             {"id": campaign.id},
         )
     ).one()
-    assert tuple(stored) == ("percent_discount", "any", Decimal("10.00"))
+    assert tuple(stored) == ("percent", "discount", "any", Decimal("10.00"))
 
 
 @pytest.mark.parametrize(
@@ -96,7 +99,19 @@ async def test_valid_campaign_is_saved(
             id="percent-over-100",
         ),
         pytest.param(
-            {"min_spend": Decimal("0")}, "ck_campaigns_min_spend_positive", id="zero-min-spend"
+            {"min_spend": Decimal("0"), "min_spend_per_transaction": True},
+            "ck_campaigns_min_spend_positive",
+            id="zero-min-spend",
+        ),
+        pytest.param(
+            {"min_spend": Decimal("500")},
+            "ck_campaigns_min_spend_scope_matches",
+            id="min-spend-without-scope",
+        ),
+        pytest.param(
+            {"min_spend_per_transaction": True},
+            "ck_campaigns_min_spend_scope_matches",
+            id="scope-without-min-spend",
         ),
         pytest.param(
             {"max_reward": Decimal("0")}, "ck_campaigns_max_reward_positive", id="zero-max-reward"
@@ -155,8 +170,29 @@ async def test_category_campaign_is_saved(
         pytest.param({"reward_value": Decimal("100")}, id="percent-exactly-100"),
         pytest.param({"ends_at": date(2026, 12, 1)}, id="single-day"),
         pytest.param(
-            {"reward_type": RewardType.FIXED_CASHBACK, "reward_value": Decimal("150")},
-            id="cashback-over-100",
+            {"reward_calc": RewardCalc.FIXED, "reward_value": Decimal("150")},
+            id="fixed-over-100",
+        ),
+        pytest.param({"payout": Payout.POINTS}, id="percent-paid-in-points"),
+        pytest.param(
+            {"min_spend": Decimal("17500"), "min_spend_per_transaction": True},
+            id="min-spend-per-transaction",
+        ),
+        pytest.param(
+            {"min_spend": Decimal("3000"), "min_spend_per_transaction": False},
+            id="min-spend-cumulative",
+        ),
+        # "100 TL for every 3,000 TL, up to 1,000 TL": a cap above the reward means it repeats.
+        pytest.param(
+            {
+                "reward_calc": RewardCalc.FIXED,
+                "payout": Payout.POINTS,
+                "reward_value": Decimal("100"),
+                "min_spend": Decimal("3000"),
+                "min_spend_per_transaction": True,
+                "max_reward": Decimal("1000"),
+            },
+            id="repeating-fixed-reward",
         ),
     ],
 )
@@ -168,6 +204,25 @@ async def test_boundary_campaign_is_accepted(
     await session.flush()
 
     assert campaign.id is not None
+
+
+# The ORM refuses unknown enum members before any SQL is sent, so raw SQL checks that the
+# database enforces the allowed values on its own (data loaded by other means).
+@pytest.mark.parametrize(
+    ("column", "constraint"),
+    [
+        pytest.param("reward_calc", "ck_campaigns_reward_calc", id="reward-calc"),
+        pytest.param("payout", "ck_campaigns_payout", id="payout"),
+    ],
+)
+async def test_unknown_enum_value_is_rejected_by_database(
+    session: AsyncSession, campaign: Campaign, column: str, constraint: str
+) -> None:
+    # column comes from the parametrize list above, never from input.
+    statement = text(f"UPDATE campaigns SET {column} = 'miles' WHERE id = :id")  # noqa: S608
+
+    with pytest.raises(IntegrityError, match=constraint):
+        await session.execute(statement, {"id": campaign.id})
 
 
 # ---------------------------------------------------------------- campaign_cards
