@@ -84,6 +84,9 @@ class Campaign(Base):
         CheckConstraint("source_url LIKE 'https://%'", name="source_url_https"),
         # Target of campaign_cards' composite foreign key (see card.py for the same pattern).
         UniqueConstraint("id", "bank_id"),
+        # A campaign's natural key: one page can announce several campaigns, so the URL
+        # alone is not enough. Re-loading the same campaign updates it instead of copying it.
+        UniqueConstraint("bank_id", "source_url", "title"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
