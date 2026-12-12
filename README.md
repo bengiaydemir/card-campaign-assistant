@@ -95,6 +95,11 @@ docker compose up --build
 and the api and worker restart on changes (hot reload). To run the production-like image
 without bind mounts: `docker compose -f compose.yaml up --build`.
 
+To load the development seed data (real campaigns from `backend/seed/*.yaml`, read by hand
+from the banks' pages; they expire): `docker compose run --rm api python -m app.db.seed`. It
+runs as the app role, can be repeated safely and never deletes anything. The production image
+does not contain the seed files.
+
 ### Locally (without Docker)
 
 Requirements: [uv](https://docs.astral.sh/uv/) and [PostgreSQL 18](https://www.postgresql.org/download/).
@@ -106,6 +111,7 @@ cd backend
 uv sync                                    # virtualenv + dependencies (exactly as in uv.lock)
 uv run python -m app.db.provision          # roles + dev and test databases (idempotent)
 uv run alembic upgrade head                # applies migrations as the migrator role
+uv run python -m app.db.seed               # optional: real campaigns from backend/seed (idempotent)
 
 # Each in its own terminal:
 uv run uvicorn --factory app.main:create_app --reload   # API: http://localhost:8000
