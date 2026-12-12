@@ -19,31 +19,11 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 
+# Defined in the engine, which must not depend on SQLAlchemy; the columns store their values.
+from app.engine.enums import Channel, Payout, RewardCalc
+
 # Money and rates are exact decimals, never floats: NUMERIC(12, 2) holds up to 9,999,999,999.99.
 MONEY = Numeric(12, 2)
-
-
-# How the reward is computed and how it is paid are independent: banks offer "%10 bonus"
-# (percent, paid in points), "%10 nakit iade" (percent, cashback), "400 TL chip-para"
-# (fixed, points) and "600 TL indirim" (fixed, discount).
-class RewardCalc(enum.StrEnum):
-    PERCENT = "percent"
-    FIXED = "fixed"
-
-
-class Payout(enum.StrEnum):
-    # Bonus, Worldpuan, MaxiPuan, chip-para: 1 point is spent as 1 TL, so the value is in TL.
-    POINTS = "points"
-    # Credited to the card balance or the statement.
-    CASHBACK = "cashback"
-    # Taken off the price at checkout.
-    DISCOUNT = "discount"
-
-
-class Channel(enum.StrEnum):
-    ONLINE = "online"
-    IN_STORE = "in_store"
-    ANY = "any"
 
 
 def _enum_column(enum_class: type[enum.StrEnum], name: str) -> Enum:
