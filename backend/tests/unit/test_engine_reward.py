@@ -4,7 +4,7 @@ import pytest
 
 from app.engine.enums import RewardCalc
 from app.engine.reward import reward
-from tests.unit.test_engine_rules import make_campaign, make_purchase
+from tests.unit.engine_factories import make_campaign, make_purchase
 
 
 def test_fixed_reward_is_the_value() -> None:
