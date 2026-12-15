@@ -1,7 +1,10 @@
 from decimal import Decimal
 
-from app.engine.enums import Payout, RewardCalc
-from app.engine.ranking import Offer, rank
+import pytest
+
+from app.engine.enums import Channel, Payout, RewardCalc
+from app.engine.ranking import NearMiss, Offer, Recommendation, recommend
+from app.engine.types import CampaignRule, Purchase
 from tests.unit.engine_factories import (
     DEBIT_CARD,
     GOLD_CARD,
@@ -11,17 +14,23 @@ from tests.unit.engine_factories import (
 )
 
 
-def summary(offers: list[Offer]) -> list[tuple[int, int, Decimal]]:
-    return [(offer.campaign.id, offer.card_id, offer.reward) for offer in offers]
+def offers(
+    purchase: Purchase, campaigns: list[CampaignRule], card_ids: list[int]
+) -> tuple[Offer, ...]:
+    return recommend(purchase, campaigns, card_ids).offers
+
+
+def summary(found: tuple[Offer, ...]) -> list[tuple[int, int, Decimal]]:
+    return [(offer.campaign.id, offer.card_id, offer.reward) for offer in found]
 
 
 def test_higher_reward_comes_first() -> None:
     small = make_campaign(id=1, reward_value=Decimal("100"), max_reward=None)
     large = make_campaign(id=2, reward_value=Decimal("300"), max_reward=None)
 
-    offers = rank(make_purchase(), [small, large], [GOLD_CARD])
+    found = offers(make_purchase(), [small, large], [GOLD_CARD])
 
-    assert summary(offers) == [(2, GOLD_CARD, Decimal("300.00")), (1, GOLD_CARD, Decimal("100.00"))]
+    assert summary(found) == [(2, GOLD_CARD, Decimal("300.00")), (1, GOLD_CARD, Decimal("100.00"))]
 
 
 def test_percent_and_fixed_are_compared_in_tl() -> None:
@@ -31,9 +40,9 @@ def test_percent_and_fixed_are_compared_in_tl() -> None:
         id=2, reward_calc=RewardCalc.PERCENT, reward_value=Decimal("10"), max_reward=None
     )
 
-    offers = rank(make_purchase(amount=Decimal("3000")), [fixed, percent], [GOLD_CARD])
+    found = offers(make_purchase(amount=Decimal("3000")), [fixed, percent], [GOLD_CARD])
 
-    assert [offer.campaign.id for offer in offers] == [2, 1]
+    assert [offer.campaign.id for offer in found] == [2, 1]
 
 
 def test_equal_reward_prefers_discount_then_cashback_then_points() -> None:
@@ -41,9 +50,9 @@ def test_equal_reward_prefers_discount_then_cashback_then_points() -> None:
     cashback = make_campaign(id=2, payout=Payout.CASHBACK)
     discount = make_campaign(id=3, payout=Payout.DISCOUNT)
 
-    offers = rank(make_purchase(), [points, cashback, discount], [GOLD_CARD])
+    found = offers(make_purchase(), [points, cashback, discount], [GOLD_CARD])
 
-    assert [offer.campaign.payout for offer in offers] == [
+    assert [offer.campaign.payout for offer in found] == [
         Payout.DISCOUNT,
         Payout.CASHBACK,
         Payout.POINTS,
@@ -55,19 +64,78 @@ def test_campaigns_that_do_not_apply_are_left_out() -> None:
     other_card = make_campaign(id=2, card_ids=frozenset({DEBIT_CARD}))
     applies = make_campaign(id=3)
 
-    offers = rank(make_purchase(), [elsewhere, other_card, applies], [GOLD_CARD])
+    found = offers(make_purchase(), [elsewhere, other_card, applies], [GOLD_CARD])
 
-    assert [offer.campaign.id for offer in offers] == [3]
+    assert [offer.campaign.id for offer in found] == [3]
 
 
 def test_one_offer_per_card_the_campaign_covers() -> None:
     campaign = make_campaign(card_ids=frozenset({GOLD_CARD, DEBIT_CARD}))
 
-    offers = rank(make_purchase(), [campaign], [DEBIT_CARD, GOLD_CARD, GOLD_CARD])
+    found = offers(make_purchase(), [campaign], [DEBIT_CARD, GOLD_CARD, GOLD_CARD])
 
-    assert [offer.card_id for offer in offers] == [GOLD_CARD, DEBIT_CARD]
+    assert [offer.card_id for offer in found] == [GOLD_CARD, DEBIT_CARD]
 
 
 def test_nothing_applies() -> None:
-    assert rank(make_purchase(), [], [GOLD_CARD]) == []
-    assert rank(make_purchase(), [make_campaign()], []) == []
+    empty = Recommendation(offers=(), near_misses=())
+
+    assert recommend(make_purchase(), [], [GOLD_CARD]) == empty
+    assert recommend(make_purchase(), [make_campaign()], []) == empty
+
+
+@pytest.mark.parametrize(
+    ("payout", "expected"),
+    [(Payout.POINTS, True), (Payout.CASHBACK, False), (Payout.DISCOUNT, False)],
+)
+def test_points_are_flagged(payout: Payout, expected: bool) -> None:
+    (offer,) = offers(make_purchase(), [make_campaign(payout=payout)], [GOLD_CARD])
+
+    assert offer.paid_in_points is expected
+
+
+def test_near_miss_says_how_much_more_and_what_it_earns() -> None:
+    # 10% up to 400 TL, from 2,500 TL: at 2,000 TL it does not apply yet.
+    campaign = make_campaign(
+        reward_calc=RewardCalc.PERCENT, reward_value=Decimal("10"), max_reward=Decimal("400")
+    )
+
+    result = recommend(make_purchase(amount=Decimal("2000")), [campaign], [GOLD_CARD])
+
+    assert result.offers == ()
+    assert result.near_misses == (
+        NearMiss(campaign, GOLD_CARD, shortfall=Decimal("500"), reward=Decimal("250.00")),
+    )
+
+
+@pytest.mark.parametrize(
+    ("amount", "suggested"),
+    [
+        # The minimum is 2,500 TL, so a quarter of it is 625 TL.
+        pytest.param("1875.01", True, id="just-under-a-quarter-short"),
+        pytest.param("1875", False, id="exactly-a-quarter-short"),
+        pytest.param("1000", False, id="far-below"),
+    ],
+)
+def test_near_miss_only_when_less_than_a_quarter_short(amount: str, suggested: bool) -> None:
+    result = recommend(make_purchase(amount=Decimal(amount)), [make_campaign()], [GOLD_CARD])
+
+    assert bool(result.near_misses) is suggested
+
+
+def test_near_miss_needs_every_other_rule_to_pass() -> None:
+    # Short of the minimum, but only online: spending more in the store would not help.
+    campaign = make_campaign(channel=Channel.ONLINE)
+
+    result = recommend(make_purchase(amount=Decimal("2400")), [campaign], [GOLD_CARD])
+
+    assert result.near_misses == ()
+
+
+def test_near_misses_are_best_first() -> None:
+    small = make_campaign(id=1, reward_value=Decimal("100"), max_reward=None)
+    large = make_campaign(id=2, reward_value=Decimal("300"), max_reward=None)
+
+    result = recommend(make_purchase(amount=Decimal("2400")), [small, large], [GOLD_CARD])
+
+    assert [miss.campaign.id for miss in result.near_misses] == [2, 1]
