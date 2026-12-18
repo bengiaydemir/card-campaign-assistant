@@ -27,12 +27,6 @@ class Offer:
     card_id: int
     reward: Decimal
 
-    @property
-    def paid_in_points(self) -> bool:
-        """The reward is not cash: it cannot be withdrawn, is spent only at member
-        merchants and expires. The user must be told so next to the TL amount."""
-        return self.campaign.payout == Payout.POINTS
-
 
 @dataclass(frozen=True, slots=True)
 class NearMiss:

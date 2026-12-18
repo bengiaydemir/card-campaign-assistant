@@ -89,9 +89,7 @@ def test_nothing_applies() -> None:
     [(Payout.POINTS, True), (Payout.CASHBACK, False), (Payout.DISCOUNT, False)],
 )
 def test_points_are_flagged(payout: Payout, expected: bool) -> None:
-    (offer,) = offers(make_purchase(), [make_campaign(payout=payout)], [GOLD_CARD])
-
-    assert offer.paid_in_points is expected
+    assert make_campaign(payout=payout).paid_in_points is expected
 
 
 def test_near_miss_says_how_much_more_and_what_it_earns() -> None:
