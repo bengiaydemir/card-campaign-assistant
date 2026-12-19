@@ -90,6 +90,9 @@ markers = [
 
 [tool.coverage.run]
 branch = true
+# SQLAlchemy's async layer runs database calls in greenlets: without this, coverage loses
+# track of the code that resumes after them and reports it as never run.
+concurrency = ["greenlet", "thread"]
 
 [tool.coverage.report]
 fail_under = 85
