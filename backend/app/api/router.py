@@ -1,7 +1,12 @@
 from fastapi import APIRouter
 
-from app.api.routes import health
+from app.api.routes import health, recommendations
 
 api_router = APIRouter()
 api_router.include_router(health.router)
-# Versioned business endpoints will be mounted under /api/v1 from Stage 1 on.
+
+# Business endpoints are versioned, so a breaking change can ship as /api/v2 next to v1.
+# Health stays unversioned: orchestrators probe a fixed path.
+v1_router = APIRouter(prefix="/api/v1")
+v1_router.include_router(recommendations.router)
+api_router.include_router(v1_router)

@@ -1,0 +1,29 @@
+"""Which of the user's cards to pay with, and which campaigns a little more spending
+would unlock."""
+
+from fastapi import APIRouter, status
+from fastapi.exceptions import RequestValidationError
+
+from app.api.deps import SessionDep
+from app.schemas.recommendation import RecommendationRequest, RecommendationResponse
+from app.services.recommendation import UnknownMerchantError, recommendations
+
+router = APIRouter(prefix="/recommendations", tags=["recommendations"])
+
+
+@router.post("", status_code=status.HTTP_200_OK)
+async def recommend(body: RecommendationRequest, session: SessionDep) -> RecommendationResponse:
+    try:
+        return await recommendations(session, body)
+    except UnknownMerchantError:
+        # A 422 shaped like every other validation error, so a client shows it under the
+        # field. The message is fixed: it never echoes the input or database details.
+        raise RequestValidationError(
+            [
+                {
+                    "type": "unknown_merchant",
+                    "loc": ("body", "merchant_id"),
+                    "msg": "unknown merchant",
+                }
+            ]
+        ) from None
