@@ -123,20 +123,26 @@ class Campaign(Base):
 
 
 class CampaignTier(Base):
-    """A higher step of a tiered campaign ("3.000 TL'ye 300 TL, 5.000 TL'ye 500 TL").
+    """A higher step of a tiered campaign ("3.000 TL'ye 300 TL, 5.000 TL'ye 500 TL", or
+    "3.000 TL'ye 3 taksit, 6.000 TL'ye 6 taksit").
 
-    The campaign's own min_spend and reward_value are the first step; only the higher ones
-    are stored here, so no amount is kept twice. A purchase earns the highest step it reaches,
-    calculated as the campaign's reward_calc says.
+    The campaign's own min_spend, reward_value and installments are the first step; only the
+    higher ones are stored here, so no amount is kept twice. A purchase earns the highest step
+    it reaches, its reward calculated as the campaign's reward_calc says.
 
-    Rules across rows (a step needs a campaign minimum; amounts rise from step to step) are
-    checked by the seed validation: a CHECK constraint can only see its own row.
+    Rules across rows (a step needs a campaign minimum; amounts rise from step to step; a step
+    gives the same kinds of benefit as its campaign) are checked by the seed validation: a
+    CHECK constraint can only see its own row.
     """
 
     __tablename__ = "campaign_tiers"
     __table_args__ = (
         CheckConstraint("min_spend > 0", name="min_spend_positive"),
+        CheckConstraint(
+            "reward_value IS NOT NULL OR installments IS NOT NULL", name="gives_something"
+        ),
         CheckConstraint("reward_value > 0", name="reward_value_positive"),
+        CheckConstraint("installments BETWEEN 2 AND 36", name="installments_in_range"),
     )
 
     # A step means nothing without its campaign, so it goes with it. The primary key also
@@ -145,7 +151,8 @@ class CampaignTier(Base):
         ForeignKey("campaigns.id", ondelete="CASCADE"), primary_key=True
     )
     min_spend: Mapped[Decimal] = mapped_column(MONEY, primary_key=True)
-    reward_value: Mapped[Decimal] = mapped_column(MONEY)
+    reward_value: Mapped[Decimal | None] = mapped_column(MONEY)
+    installments: Mapped[int | None]
 
 
 # Which cards a campaign is valid on: banks often exclude some of their own cards (business,

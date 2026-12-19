@@ -121,7 +121,7 @@ async def test_card_list_is_replaced_not_merged(session: AsyncSession) -> None:
     assert await linked_cards(session) == {"Gold", "Silver"}
 
 
-async def stored_tiers(session: AsyncSession) -> list[tuple[Decimal, Decimal]]:
+async def stored_tiers(session: AsyncSession) -> list[tuple[Decimal, Decimal | None]]:
     rows = await session.execute(
         select(CampaignTier.min_spend, CampaignTier.reward_value).order_by(CampaignTier.min_spend)
     )

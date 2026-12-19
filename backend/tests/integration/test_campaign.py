@@ -365,6 +365,17 @@ async def test_tier_is_saved(session: AsyncSession, campaign: Campaign) -> None:
         pytest.param({"min_spend": 0}, "ck_campaign_tiers_min_spend_positive", id="zero-min"),
         pytest.param({"reward_value": 0}, "ck_campaign_tiers_reward_value_positive", id="zero"),
         pytest.param({"campaign_id": -1}, "fk_campaign_tiers_campaign_id_campaigns", id="orphan"),
+        pytest.param(
+            {"reward_value": None}, "ck_campaign_tiers_gives_something", id="gives-nothing"
+        ),
+        pytest.param(
+            {"installments": 1}, "ck_campaign_tiers_installments_in_range", id="one-installment"
+        ),
+        pytest.param(
+            {"installments": 37},
+            "ck_campaign_tiers_installments_in_range",
+            id="too-many-installments",
+        ),
     ],
 )
 async def test_invalid_tier_is_rejected(
@@ -379,6 +390,14 @@ async def test_invalid_tier_is_rejected(
 
     with pytest.raises(IntegrityError, match=constraint):
         await session.flush()
+
+
+# "3.000 TL'ye 3 taksit, 6.000 TL'ye 6 taksit": a step may give only installments.
+async def test_installment_tier_is_saved(session: AsyncSession, campaign: Campaign) -> None:
+    session.add(CampaignTier(campaign_id=campaign.id, min_spend=Decimal("6000"), installments=6))
+    await session.flush()
+
+    assert await count_tiers(session) == 1
 
 
 async def test_two_tiers_at_the_same_amount_are_rejected(

@@ -69,7 +69,9 @@ async def _tiers(session: AsyncSession, campaign_ids: list[int]) -> dict[int, tu
     )
     found: defaultdict[int, list[Tier]] = defaultdict(list)
     for campaign_id, min_spend, reward_value in rows:
-        found[campaign_id].append(Tier(min_spend, reward_value))
+        # Steps of campaigns that only give installments: those campaigns are skipped too.
+        if reward_value is not None:
+            found[campaign_id].append(Tier(min_spend, reward_value))
     return {campaign_id: tuple(steps) for campaign_id, steps in found.items()}
 
 

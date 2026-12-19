@@ -10,7 +10,7 @@ from app.db.seed.loader import apply_seed
 from app.db.seed.schemas import SeedData
 from app.engine.enums import Channel, Payout, RewardCalc
 from app.engine.types import CampaignRule, Purchase, Tier
-from app.models import Campaign, Card, Category, Merchant
+from app.models import Campaign, CampaignTier, Card, Category, Merchant
 from app.repositories.campaigns import campaigns_for
 
 pytestmark = pytest.mark.integration
@@ -169,7 +169,12 @@ async def test_campaign_that_only_gives_installments_is_skipped(session: AsyncSe
     await session.execute(
         update(Campaign)
         .where(Campaign.title == "Installments only")
-        .values(reward_calc=None, payout=None, reward_value=None, max_reward=None, installments=6)
+        .values(reward_calc=None, payout=None, reward_value=None, max_reward=None, installments=3)
     )
+    installments_only = await session.scalar(
+        select(Campaign.id).where(Campaign.title == "Installments only")
+    )
+    session.add(CampaignTier(campaign_id=installments_only, min_spend=6000, installments=6))
+    await session.flush()
 
     assert titles(await campaigns_for(session, await purchase(session))) == ["Cashback"]
