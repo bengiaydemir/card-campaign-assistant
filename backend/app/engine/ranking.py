@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 
 from app.engine.enums import Payout
-from app.engine.reward import reward
+from app.engine.reward import next_step, reward
 from app.engine.rules import Check, Reason, check
 from app.engine.types import CampaignRule, Purchase
 
@@ -30,13 +30,14 @@ class Offer:
 
 @dataclass(frozen=True, slots=True)
 class NearMiss:
-    """A campaign that would apply if the purchase reached its minimum."""
+    """A campaign that a little more spending would unlock: its minimum, or the next step of
+    a tiered campaign that already applies (then it comes with an Offer for the same card)."""
 
     campaign: CampaignRule
     card_id: int
     # How much more to spend.
     shortfall: Decimal
-    # The reward on a purchase of exactly the minimum.
+    # The whole reward on a purchase of exactly that amount, not only the extra.
     reward: Decimal
 
 
@@ -57,7 +58,7 @@ def recommend(
             result = check(campaign, purchase, card_id)
             if result.applies:
                 offers.append(Offer(campaign, card_id, reward(campaign, purchase)))
-            elif near_miss := _near_miss(campaign, purchase, card_id, result):
+            if near_miss := _near_miss(campaign, purchase, card_id, result):
                 near_misses.append(near_miss)
     return Recommendation(
         offers=tuple(sorted(offers, key=_best_first)),
@@ -68,15 +69,21 @@ def recommend(
 def _near_miss(
     campaign: CampaignRule, purchase: Purchase, card_id: int, result: Check
 ) -> NearMiss | None:
-    # The minimum is checked last, so every other rule already passed.
-    shortfall = result.shortfall
-    if result.reason is not Reason.BELOW_MIN_SPEND or shortfall is None:
+    if result.applies:
+        # Only the next step: two steps up is a different purchase.
+        target = next_step(campaign, purchase.amount)
+    elif result.reason is Reason.BELOW_MIN_SPEND:
+        # The minimum is checked last, so every other rule already passed.
+        target = campaign.min_spend
+    else:
         return None
-    minimum = purchase.amount + shortfall
-    if shortfall >= minimum * NEAR_MISS_SHARE:
+    if target is None:
         return None
-    at_minimum = replace(purchase, amount=minimum)
-    return NearMiss(campaign, card_id, shortfall, reward(campaign, at_minimum))
+    shortfall = target - purchase.amount
+    if shortfall >= target * NEAR_MISS_SHARE:
+        return None
+    at_target = replace(purchase, amount=target)
+    return NearMiss(campaign, card_id, shortfall, reward(campaign, at_target))
 
 
 def _best_first(item: Offer | NearMiss) -> tuple[Decimal, int, int, int]:

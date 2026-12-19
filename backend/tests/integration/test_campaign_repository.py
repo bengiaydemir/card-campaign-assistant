@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.seed.loader import apply_seed
 from app.db.seed.schemas import SeedData
 from app.engine.enums import Channel, Payout, RewardCalc
-from app.engine.types import CampaignRule, Purchase
+from app.engine.types import CampaignRule, Purchase, Tier
 from app.models import Card, Category, Merchant
 from app.repositories.campaigns import campaigns_for
 
@@ -94,6 +94,19 @@ async def test_campaign_is_loaded_with_every_field(session: AsyncSession) -> Non
     assert rule.requires_enrollment is True
     assert rule.source_url == "https://example.com/campaigns/repo-test"
     assert rule.card_ids == frozenset({await id_of(session, Card, "Repo Gold")})
+    assert rule.tiers == ()
+
+
+async def test_tiers_are_loaded_lowest_first(session: AsyncSession) -> None:
+    steps = [{"min_spend": 2000, "value": 15}, {"min_spend": 3000, "value": 20}]
+    await load(session, campaign("Tiered", tiers=steps), campaign("Flat", merchant=OTHER_MARKET))
+
+    (rule,) = await campaigns_for(session, await purchase(session))
+
+    assert rule.tiers == (
+        Tier(Decimal("2000"), Decimal("15")),
+        Tier(Decimal("3000"), Decimal("20")),
+    )
 
 
 async def test_only_campaigns_for_the_merchant_or_its_category(session: AsyncSession) -> None:

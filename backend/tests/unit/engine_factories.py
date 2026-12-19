@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.engine.enums import Channel, Payout, RewardCalc
-from app.engine.types import CampaignRule, Purchase
+from app.engine.types import CampaignRule, Purchase, Tier
 
 GROCERIES, CLOTHING = 1, 2
 MARKET, SHOE_SHOP = 10, 20
@@ -37,6 +37,17 @@ def make_campaign(**overrides: Any) -> CampaignRule:
         "card_ids": frozenset({GOLD_CARD}),
     }
     return CampaignRule(**(fields | overrides))
+
+
+def make_tiered(**overrides: Any) -> CampaignRule:
+    """A tiered campaign shaped like Mavi's: 300 TL from 3,000 TL, 500 TL from 5,000 TL."""
+    fields: dict[str, Any] = {
+        "reward_value": Decimal("300"),
+        "min_spend": Decimal("3000"),
+        "max_reward": Decimal("500"),
+        "tiers": (Tier(Decimal("5000"), Decimal("500")),),
+    }
+    return make_campaign(**(fields | overrides))
 
 
 def make_purchase(**overrides: Any) -> Purchase:

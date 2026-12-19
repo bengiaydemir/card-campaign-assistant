@@ -11,6 +11,7 @@ from tests.unit.engine_factories import (
     MARKET,
     make_campaign,
     make_purchase,
+    make_tiered,
 )
 
 
@@ -137,3 +138,44 @@ def test_near_misses_are_best_first() -> None:
     result = recommend(make_purchase(amount=Decimal("2400")), [small, large], [GOLD_CARD])
 
     assert [miss.campaign.id for miss in result.near_misses] == [2, 1]
+
+
+# ---------------------------------------------------------------- tiers
+
+
+def test_tiered_campaign_offers_the_step_reached_and_suggests_the_next() -> None:
+    # Mavi-shaped: 300 TL from 3,000 TL, 500 TL from 5,000 TL. At 4,500 TL the second step
+    # is 500 TL away, under a quarter of 5,000 TL.
+    campaign = make_tiered()
+
+    result = recommend(make_purchase(amount=Decimal("4500")), [campaign], [GOLD_CARD])
+
+    assert summary(result.offers) == [(1, GOLD_CARD, Decimal("300.00"))]
+    assert result.near_misses == (
+        NearMiss(campaign, GOLD_CARD, shortfall=Decimal("500"), reward=Decimal("500.00")),
+    )
+
+
+@pytest.mark.parametrize(
+    "amount",
+    [
+        pytest.param("3750", id="exactly-a-quarter-short"),
+        pytest.param("5000", id="top-step-reached"),
+    ],
+)
+def test_next_step_is_not_suggested(amount: str) -> None:
+    result = recommend(make_purchase(amount=Decimal(amount)), [make_tiered()], [GOLD_CARD])
+
+    assert len(result.offers) == 1
+    assert result.near_misses == ()
+
+
+def test_below_a_tiered_minimum_the_first_step_is_suggested() -> None:
+    campaign = make_tiered()
+
+    result = recommend(make_purchase(amount=Decimal("2700")), [campaign], [GOLD_CARD])
+
+    assert result.offers == ()
+    assert result.near_misses == (
+        NearMiss(campaign, GOLD_CARD, shortfall=Decimal("300"), reward=Decimal("300.00")),
+    )

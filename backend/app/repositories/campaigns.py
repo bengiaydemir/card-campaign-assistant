@@ -5,8 +5,8 @@ from collections import defaultdict
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.engine.types import CampaignRule, Purchase
-from app.models import Bank, Campaign, campaign_cards
+from app.engine.types import CampaignRule, Purchase, Tier
+from app.models import Bank, Campaign, CampaignTier, campaign_cards
 
 
 async def campaigns_for(session: AsyncSession, purchase: Purchase) -> list[CampaignRule]:
@@ -38,9 +38,12 @@ async def campaigns_for(session: AsyncSession, purchase: Purchase) -> list[Campa
     if not rows:
         return []
 
-    card_ids = await _card_ids(session, [campaign.id for campaign, _ in rows])
+    campaign_ids = [campaign.id for campaign, _ in rows]
+    card_ids = await _card_ids(session, campaign_ids)
+    tiers = await _tiers(session, campaign_ids)
     return [
-        _to_rule(campaign, bank, card_ids.get(campaign.id, frozenset())) for campaign, bank in rows
+        _to_rule(campaign, bank, card_ids.get(campaign.id, frozenset()), tiers.get(campaign.id, ()))
+        for campaign, bank in rows
     ]
 
 
@@ -56,7 +59,22 @@ async def _card_ids(session: AsyncSession, campaign_ids: list[int]) -> dict[int,
     return {campaign_id: frozenset(cards) for campaign_id, cards in found.items()}
 
 
-def _to_rule(campaign: Campaign, bank: str, card_ids: frozenset[int]) -> CampaignRule:
+async def _tiers(session: AsyncSession, campaign_ids: list[int]) -> dict[int, tuple[Tier, ...]]:
+    rows = await session.execute(
+        select(CampaignTier.campaign_id, CampaignTier.min_spend, CampaignTier.reward_value)
+        .where(CampaignTier.campaign_id.in_(campaign_ids))
+        # Lowest first, as CampaignRule expects.
+        .order_by(CampaignTier.campaign_id, CampaignTier.min_spend)
+    )
+    found: defaultdict[int, list[Tier]] = defaultdict(list)
+    for campaign_id, min_spend, reward_value in rows:
+        found[campaign_id].append(Tier(min_spend, reward_value))
+    return {campaign_id: tuple(steps) for campaign_id, steps in found.items()}
+
+
+def _to_rule(
+    campaign: Campaign, bank: str, card_ids: frozenset[int], tiers: tuple[Tier, ...]
+) -> CampaignRule:
     return CampaignRule(
         id=campaign.id,
         bank=bank,
@@ -75,4 +93,5 @@ def _to_rule(campaign: Campaign, bank: str, card_ids: frozenset[int]) -> Campaig
         requires_enrollment=campaign.requires_enrollment,
         source_url=campaign.source_url,
         card_ids=card_ids,
+        tiers=tiers,
     )

@@ -7,6 +7,7 @@ ids are what the rules compare.
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from itertools import pairwise
 
 from app.engine.enums import Channel, Payout, RewardCalc
 
@@ -26,6 +27,14 @@ class Purchase:
             raise ValueError("a purchase amount must be positive")
         if self.channel == Channel.ANY:
             raise ValueError("a purchase happens either online or in a store")
+
+
+@dataclass(frozen=True, slots=True)
+class Tier:
+    """A higher step of a tiered campaign: spending min_spend earns reward_value."""
+
+    min_spend: Decimal
+    reward_value: Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +59,19 @@ class CampaignRule:
     requires_enrollment: bool
     source_url: str
     card_ids: frozenset[int]
+    # The steps above the first one (min_spend, reward_value), lowest first.
+    tiers: tuple[Tier, ...] = ()
+
+    def __post_init__(self) -> None:
+        # The reward walks up the steps and stops at the last one reached: an order the seed
+        # validation already guarantees, checked again so no caller can break it silently.
+        if not self.tiers:
+            return
+        if self.min_spend is None:
+            raise ValueError("a tiered campaign needs a min_spend: it is the first step")
+        spends = [self.min_spend, *(tier.min_spend for tier in self.tiers)]
+        if any(high <= low for low, high in pairwise(spends)):
+            raise ValueError("tiers must rise above min_spend, lowest first")
 
     @property
     def paid_in_points(self) -> bool:

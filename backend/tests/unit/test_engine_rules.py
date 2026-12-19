@@ -7,6 +7,7 @@ import pytest
 
 from app.engine.enums import Channel
 from app.engine.rules import APPLIES, Check, Reason, check
+from app.engine.types import Tier
 from tests.unit.engine_factories import (
     CLOTHING,
     DEBIT_CARD,
@@ -15,6 +16,7 @@ from tests.unit.engine_factories import (
     MARKET,
     make_campaign,
     make_purchase,
+    make_tiered,
 )
 
 
@@ -127,3 +129,25 @@ def test_other_target_is_reported_before_everything_else() -> None:
 def test_invalid_purchase_is_rejected(overrides: dict[str, Any], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         make_purchase(**overrides)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        pytest.param({"min_spend": None}, "needs a min_spend", id="no-first-step"),
+        pytest.param({"min_spend": Decimal("5000")}, "must rise", id="same-as-first"),
+        pytest.param(
+            {
+                "tiers": (
+                    Tier(Decimal("7000"), Decimal("700")),
+                    Tier(Decimal("5000"), Decimal("500")),
+                )
+            },
+            "must rise",
+            id="out-of-order",
+        ),
+    ],
+)
+def test_invalid_tiers_are_rejected(overrides: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        make_tiered(**overrides)
