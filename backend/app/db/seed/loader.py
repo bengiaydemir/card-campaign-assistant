@@ -105,6 +105,7 @@ async def apply_seed(session: AsyncSession, data: SeedData) -> SeedReport:
     for campaign in data.campaigns:
         bank_id = bank_ids[campaign.bank]
         min_spend = campaign.min_spend
+        reward = campaign.reward
         campaign_id = await upsert(
             session,
             Campaign,
@@ -114,9 +115,10 @@ async def apply_seed(session: AsyncSession, data: SeedData) -> SeedReport:
                 "title": campaign.title,
                 "merchant_id": merchant_ids[campaign.merchant] if campaign.merchant else None,
                 "category_id": category_ids[campaign.category] if campaign.category else None,
-                "reward_calc": campaign.reward.calc,
-                "payout": campaign.reward.payout,
-                "reward_value": campaign.reward.value,
+                "reward_calc": reward.calc if reward else None,
+                "payout": reward.payout if reward else None,
+                "reward_value": reward.value if reward else None,
+                "installments": campaign.installments,
                 "min_spend": min_spend.amount if min_spend else None,
                 "min_spend_per_transaction": min_spend.per_transaction if min_spend else None,
                 "max_reward": campaign.max_reward,
@@ -148,7 +150,12 @@ async def apply_seed(session: AsyncSession, data: SeedData) -> SeedReport:
         # The same for its tiers: a step removed from the file is removed here too.
         await session.execute(delete(CampaignTier).where(CampaignTier.campaign_id == campaign_id))
         tiers = [
-            {"campaign_id": campaign_id, "min_spend": tier.min_spend, "reward_value": tier.value}
+            {
+                "campaign_id": campaign_id,
+                "min_spend": tier.min_spend,
+                "reward_value": tier.value,
+                "installments": tier.installments,
+            }
             for tier in campaign.tiers
         ]
         if tiers:

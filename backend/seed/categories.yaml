@@ -15,3 +15,6 @@
 
 - name: Akaryakıt & Şarj
   merchants: [Shell Recharge]
+
+- name: Online Alışveriş
+  merchants: [Amazon.com.tr, Hepsiburada]

@@ -28,6 +28,8 @@ Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, ma
 Money = Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=2)]
 # Only https, and no whitespace: the app shows it as a link.
 SourceUrl = Annotated[str, StringConstraints(max_length=500, pattern=r"^https://\S+$")]
+# Total installments at the cash price; 1 would be paying in full.
+Installments = Annotated[int, Field(ge=2, le=36)]
 
 
 def _duplicates(names: Iterable[str]) -> list[str]:
@@ -75,10 +77,11 @@ class MinSpendSeed(SeedModel):
 
 class TierSeed(SeedModel):
     """A higher step of a tiered campaign: spending min_spend earns value (a % or TL, as the
-    campaign's reward.calc says)."""
+    campaign's reward.calc says), installments, or both: the same kinds as its campaign."""
 
     min_spend: Money
-    value: Money
+    value: Money | None = None
+    installments: Installments | None = None
 
 
 class AllExceptSeed(SeedModel):
@@ -94,9 +97,11 @@ class CampaignSeed(SeedModel):
     title: Title
     merchant: Name | None = None
     category: Name | None = None
-    reward: RewardSeed
+    # At least one of the two: a reward, interest-free installments ("peşin 6 taksit"), or both.
+    reward: RewardSeed | None = None
+    installments: Installments | None = None
     min_spend: MinSpendSeed | None = None
-    # The steps above the first one; reward and min_spend are the first step.
+    # The steps above the first one; reward, installments and min_spend are the first step.
     tiers: list[TierSeed] = Field(default_factory=list)
     max_reward: Money | None = None
     channel: Channel
@@ -114,6 +119,10 @@ class CampaignSeed(SeedModel):
             raise ValueError("ends_at is before starts_at")
         if isinstance(self.cards, list) and not self.cards:
             raise ValueError("cards is empty: list at least one card, or use 'all'")
+        if self.reward is None and self.installments is None:
+            raise ValueError("give a reward, installments or both")
+        if self.reward is None and self.max_reward is not None:
+            raise ValueError("max_reward needs a reward")
         if self.tiers:
             self._check_tiers()
         return self
@@ -123,16 +132,40 @@ class CampaignSeed(SeedModel):
         # rules live here, on the only path that writes tiers.
         if self.min_spend is None:
             raise ValueError("tiers need a min_spend: it is the first step")
-        steps = [(self.min_spend.amount, self.reward.value)]
-        steps += [(tier.min_spend, tier.value) for tier in self.tiers]
-        for (lower_spend, lower_value), (spend, value) in pairwise(steps):
-            if spend <= lower_spend or value <= lower_value:
-                raise ValueError("each tier must need more spending and pay more than the last")
-        top = steps[-1][1]
-        if self.reward.calc is RewardCalc.PERCENT and top > 100:
+        reward = self.reward
+        # A step gives the kinds of benefit its campaign gives, no more and no fewer: a missing
+        # one would read as "the step drops it", an extra one has no first step to start from.
+        for tier in self.tiers:
+            if (tier.value is None) != (reward is None):
+                raise ValueError("a tier has a value exactly when the campaign has a reward")
+            if (tier.installments is None) != (self.installments is None):
+                raise ValueError("a tier has installments exactly when the campaign does")
+
+        first = TierSeed(
+            min_spend=self.min_spend.amount,
+            value=reward.value if reward else None,
+            installments=self.installments,
+        )
+        steps = [first, *self.tiers]
+        for lower, step in pairwise(steps):
+            if step.min_spend <= lower.min_spend:
+                raise ValueError("each tier must need more spending than the last")
+            # Each step gives at least as much of every benefit, and more of one.
+            gains = [
+                (new, old)
+                for new, old in ((step.value, lower.value), (step.installments, lower.installments))
+                if new is not None and old is not None
+            ]
+            if any(new < old for new, old in gains) or all(new == old for new, old in gains):
+                raise ValueError("each tier must give more than the last")
+
+        top = steps[-1].value
+        if reward is None or top is None:
+            return
+        if reward.calc is RewardCalc.PERCENT and top > 100:
             raise ValueError("a percent reward cannot be above 100")
         if (
-            self.reward.calc is RewardCalc.FIXED
+            reward.calc is RewardCalc.FIXED
             and self.max_reward is not None
             and self.max_reward < top
         ):

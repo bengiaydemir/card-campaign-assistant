@@ -154,6 +154,28 @@ async def test_tiers_are_replaced_not_merged(session: AsyncSession) -> None:
     assert await stored_tiers(session) == []
 
 
+async def test_installment_campaign_is_written(session: AsyncSession) -> None:
+    installments_only = campaign(
+        reward=None,
+        max_reward=None,
+        installments=2,
+        tiers=[{"min_spend": 3000, "installments": 3}, {"min_spend": 6000, "installments": 6}],
+    )
+    await apply_seed(session, seed(campaigns=[installments_only]))
+
+    stored = (await session.execute(select(Campaign.reward_value, Campaign.installments))).one()
+    assert tuple(stored) == (None, 2)
+    steps = await session.execute(
+        select(
+            CampaignTier.min_spend, CampaignTier.reward_value, CampaignTier.installments
+        ).order_by(CampaignTier.min_spend)
+    )
+    assert [tuple(step) for step in steps] == [
+        (Decimal("3000"), None, 3),
+        (Decimal("6000"), None, 6),
+    ]
+
+
 async def test_merchant_moves_with_its_category(session: AsyncSession) -> None:
     await apply_seed(session, seed())
 

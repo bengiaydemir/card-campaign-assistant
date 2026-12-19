@@ -45,6 +45,7 @@ def seed(**overrides: Any) -> dict[str, Any]:
 def test_valid_campaign_is_accepted() -> None:
     parsed = CampaignSeed.model_validate(campaign())
 
+    assert parsed.reward is not None
     assert parsed.reward.value == 10
     assert parsed.min_spend is not None
     assert parsed.min_spend.per_transaction is True
@@ -88,6 +89,12 @@ def test_valid_campaign_is_accepted() -> None:
         pytest.param({"cards": "Test Card"}, "cards", id="card-not-in-a-list"),
         pytest.param({"cards": {"all_except": []}}, "at least 1 item", id="empty-all-except"),
         pytest.param({"max_rewards": 100}, "Extra inputs are not permitted", id="misspelt-key"),
+        pytest.param({"reward": None}, "give a reward, installments or both", id="gives-nothing"),
+        pytest.param(
+            {"reward": None, "installments": 6}, "max_reward needs a reward", id="cap-no-reward"
+        ),
+        pytest.param({"installments": 1}, "greater than or equal to 2", id="one-installment"),
+        pytest.param({"installments": 37}, "less than or equal to 36", id="many-installments"),
     ],
 )
 def test_invalid_campaign_is_rejected(overrides: dict[str, Any], message: str) -> None:
@@ -111,6 +118,10 @@ def test_invalid_campaign_is_rejected(overrides: dict[str, Any], message: str) -
         pytest.param({"ends_at": "2026-12-01"}, id="single-day"),
         pytest.param({"cards": "all"}, id="all-cards"),
         pytest.param({"cards": {"all_except": ["Other Card"]}}, id="all-except"),
+        pytest.param({"reward": None, "max_reward": None, "installments": 6}, id="installments"),
+        pytest.param({"installments": 3}, id="reward-and-installments"),
+        pytest.param({"installments": 2}, id="fewest-installments"),
+        pytest.param({"installments": 36}, id="most-installments"),
     ],
 )
 def test_boundary_campaign_is_accepted(overrides: dict[str, Any]) -> None:
@@ -151,17 +162,17 @@ def test_campaign_without_tiers_has_none() -> None:
         ),
         pytest.param(
             {"tiers": [{"min_spend": 3000, "value": 400}]},
-            "need more spending and pay more",
+            "more spending than the last",
             id="same-spend-as-first",
         ),
         pytest.param(
             {"tiers": [{"min_spend": 5000, "value": 300}]},
-            "need more spending and pay more",
+            "give more than the last",
             id="same-pay-as-first",
         ),
         pytest.param(
             {"tiers": [{"min_spend": 7000, "value": 700}, {"min_spend": 5000, "value": 500}]},
-            "need more spending and pay more",
+            "more spending than the last",
             id="out-of-order",
         ),
         pytest.param(
@@ -193,6 +204,96 @@ def test_percent_tier_cannot_go_above_100() -> None:
 def test_percent_tier_may_pass_the_cap() -> None:
     # A cap on a percent reward limits the TL amount, not the rate: no conflict to report.
     CampaignSeed.model_validate(campaign(tiers=[{"min_spend": 1000, "value": 20}]))
+
+
+# "1.500 TL'ye 2 taksit, 3.000'e 3, 6.000'e 6", read from a real campaign page.
+INSTALLMENTS_FIRST_STEP: dict[str, Any] = {
+    "reward": None,
+    "max_reward": None,
+    "installments": 2,
+    "min_spend": {"amount": 1500, "per_transaction": True},
+}
+
+
+def test_installment_tiers_are_accepted() -> None:
+    tiers = [{"min_spend": 3000, "installments": 3}, {"min_spend": 6000, "installments": 6}]
+    parsed = CampaignSeed.model_validate(campaign(**INSTALLMENTS_FIRST_STEP, tiers=tiers))
+
+    assert [(tier.min_spend, tier.installments) for tier in parsed.tiers] == [
+        (Decimal("3000"), 3),
+        (Decimal("6000"), 6),
+    ]
+
+
+def test_tier_may_raise_one_benefit_and_keep_the_other() -> None:
+    # Reward and installments: the reward rises, the installments stay.
+    CampaignSeed.model_validate(
+        campaign(
+            **FIXED_FIRST_STEP,
+            installments=3,
+            tiers=[{"min_spend": 5000, "value": 500, "installments": 3}],
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        pytest.param(
+            {"tiers": [{"min_spend": 3000, "installments": 2}]},
+            "give more than the last",
+            id="same-installments",
+        ),
+        pytest.param(
+            {
+                "tiers": [
+                    {"min_spend": 3000, "installments": 3},
+                    {"min_spend": 6000, "installments": 2},
+                ]
+            },
+            "give more than the last",
+            id="fewer-installments",
+        ),
+        pytest.param(
+            {"tiers": [{"min_spend": 3000, "value": 100}]},
+            "has a value exactly when the campaign has a reward",
+            id="value-without-reward",
+        ),
+        pytest.param(
+            {"tiers": [{"min_spend": 3000}]},
+            "has installments exactly when the campaign does",
+            id="step-drops-installments",
+        ),
+        pytest.param(
+            {"tiers": [{"min_spend": 3000, "installments": 37}]},
+            "less than or equal to 36",
+            id="too-many",
+        ),
+    ],
+)
+def test_invalid_installment_tiers_are_rejected(overrides: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        CampaignSeed.model_validate(campaign(**(INSTALLMENTS_FIRST_STEP | overrides)))
+
+
+def test_reward_tier_cannot_add_installments() -> None:
+    with pytest.raises(ValidationError, match="has installments exactly when the campaign does"):
+        CampaignSeed.model_validate(
+            campaign(
+                **FIXED_FIRST_STEP, tiers=[{"min_spend": 5000, "value": 500, "installments": 3}]
+            )
+        )
+
+
+def test_reward_tier_cannot_lower_installments() -> None:
+    with pytest.raises(ValidationError, match="give more than the last"):
+        CampaignSeed.model_validate(
+            campaign(
+                **FIXED_FIRST_STEP,
+                installments=6,
+                tiers=[{"min_spend": 5000, "value": 500, "installments": 3}],
+            )
+        )
 
 
 # ---------------------------------------------------------------- references between files
