@@ -41,10 +41,11 @@ async def campaigns_for(session: AsyncSession, purchase: Purchase) -> list[Campa
     campaign_ids = [campaign.id for campaign, _ in rows]
     card_ids = await _card_ids(session, campaign_ids)
     tiers = await _tiers(session, campaign_ids)
-    return [
+    rules = (
         _to_rule(campaign, bank, card_ids.get(campaign.id, frozenset()), tiers.get(campaign.id, ()))
         for campaign, bank in rows
-    ]
+    )
+    return [rule for rule in rules if rule is not None]
 
 
 async def _card_ids(session: AsyncSession, campaign_ids: list[int]) -> dict[int, frozenset[int]]:
@@ -74,7 +75,11 @@ async def _tiers(session: AsyncSession, campaign_ids: list[int]) -> dict[int, tu
 
 def _to_rule(
     campaign: Campaign, bank: str, card_ids: frozenset[int], tiers: tuple[Tier, ...]
-) -> CampaignRule:
+) -> CampaignRule | None:
+    # The engine does not rank campaigns that only give installments yet: they are skipped.
+    # The database keeps the three reward columns all set or all NULL.
+    if campaign.reward_calc is None or campaign.payout is None or campaign.reward_value is None:
+        return None
     return CampaignRule(
         id=campaign.id,
         bank=bank,

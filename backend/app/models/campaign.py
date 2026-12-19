@@ -45,6 +45,14 @@ class Campaign(Base):
         CheckConstraint("length(btrim(title)) > 0", name="title_not_empty"),
         # A campaign targets exactly one thing: a single merchant or a whole category.
         CheckConstraint("num_nonnulls(merchant_id, category_id) = 1", name="one_target"),
+        # A campaign gives a reward, interest-free installments, or both; never nothing.
+        CheckConstraint(
+            "reward_value IS NOT NULL OR installments IS NOT NULL", name="gives_something"
+        ),
+        # A reward is described in full or not at all: a value without its calc is unreadable.
+        CheckConstraint(
+            "num_nonnulls(reward_calc, payout, reward_value) IN (0, 3)", name="reward_complete"
+        ),
         CheckConstraint("reward_value > 0", name="reward_value_positive"),
         CheckConstraint(
             "reward_calc <> 'percent' OR reward_value <= 100",
@@ -58,6 +66,12 @@ class Campaign(Base):
             name="min_spend_scope_matches",
         ),
         CheckConstraint("max_reward IS NULL OR max_reward > 0", name="max_reward_positive"),
+        CheckConstraint(
+            "max_reward IS NULL OR reward_value IS NOT NULL", name="max_reward_needs_reward"
+        ),
+        # 1 installment is paying in full. The upper bound only catches typos: real offers
+        # go up to 36.
+        CheckConstraint("installments BETWEEN 2 AND 36", name="installments_in_range"),
         CheckConstraint("ends_at >= starts_at", name="valid_date_range"),
         # The app shows this as a link: only https, so a javascript: or data: URL can never
         # reach a user's browser even if bad data gets into the table.
@@ -80,16 +94,21 @@ class Campaign(Base):
         ForeignKey("categories.id", ondelete="RESTRICT"), index=True
     )
 
-    reward_calc: Mapped[RewardCalc] = mapped_column(_enum_column(RewardCalc, "reward_calc"))
-    payout: Mapped[Payout] = mapped_column(_enum_column(Payout, "payout"))
+    # All three NULL for a campaign that only gives installments.
+    reward_calc: Mapped[RewardCalc | None] = mapped_column(_enum_column(RewardCalc, "reward_calc"))
+    payout: Mapped[Payout | None] = mapped_column(_enum_column(Payout, "payout"))
     # A percentage when reward_calc is percent, otherwise TL.
-    reward_value: Mapped[Decimal] = mapped_column(MONEY)
+    reward_value: Mapped[Decimal | None] = mapped_column(MONEY)
     min_spend: Mapped[Decimal | None] = mapped_column(MONEY)
     # True: one transaction must reach min_spend ("tek seferde"); False: spending adds up
     # ("toplamda"). A reward that repeats ("her 3.000 TL'ye 100 TL, en fazla 1.000 TL") is
     # fixed + per transaction + max_reward above reward_value.
     min_spend_per_transaction: Mapped[bool | None]
     max_reward: Mapped[Decimal | None] = mapped_column(MONEY)
+    # Total number of installments at the cash price ("peşin 6 taksit"), with or
+    # without a reward. "+3 taksit" offers are not stored: the total depends on the merchant's
+    # usual installments, which are not known here.
+    installments: Mapped[int | None]
     channel: Mapped[Channel] = mapped_column(_enum_column(Channel, "channel"))
 
     # Inclusive on both ends, as banks announce them ("1-31 December").

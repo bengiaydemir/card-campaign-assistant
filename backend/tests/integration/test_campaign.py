@@ -60,6 +60,7 @@ def make_campaign(bank: Bank, merchant: Merchant, **overrides: Any) -> Campaign:
         "min_spend": None,
         "min_spend_per_transaction": None,
         "max_reward": None,
+        "installments": None,
         "channel": Channel.ANY,
         "starts_at": date(2026, 12, 1),
         "ends_at": date(2026, 12, 31),
@@ -84,6 +85,10 @@ async def test_valid_campaign_is_saved(
         )
     ).one()
     assert tuple(stored) == ("percent", "discount", "any", Decimal("10.00"))
+
+
+# A campaign that gives no reward: the three reward columns are NULL together.
+NO_REWARD: dict[str, Any] = {"reward_calc": None, "payout": None, "reward_value": None}
 
 
 @pytest.mark.parametrize(
@@ -121,6 +126,24 @@ async def test_valid_campaign_is_saved(
             {"ends_at": date(2026, 11, 30)}, "ck_campaigns_valid_date_range", id="ends-before-start"
         ),
         pytest.param({"bank_id": -1}, "fk_campaigns_bank_id_banks", id="unknown-bank"),
+        pytest.param({**NO_REWARD}, "ck_campaigns_gives_something", id="gives-nothing"),
+        pytest.param({"payout": None}, "ck_campaigns_reward_complete", id="reward-without-payout"),
+        pytest.param(
+            {"reward_calc": None, "installments": 6},
+            "ck_campaigns_reward_complete",
+            id="reward-without-calc",
+        ),
+        pytest.param(
+            {**NO_REWARD, "installments": 6, "max_reward": Decimal("500")},
+            "ck_campaigns_max_reward_needs_reward",
+            id="cap-without-reward",
+        ),
+        pytest.param(
+            {"installments": 1}, "ck_campaigns_installments_in_range", id="one-installment"
+        ),
+        pytest.param(
+            {"installments": 37}, "ck_campaigns_installments_in_range", id="too-many-installments"
+        ),
         pytest.param(
             {"source_url": "http://example.com/campaigns/test"},
             "ck_campaigns_source_url_https",
@@ -195,6 +218,11 @@ async def test_category_campaign_is_saved(
             },
             id="repeating-fixed-reward",
         ),
+        # 6 installments at the cash price and no reward at all.
+        pytest.param({**NO_REWARD, "installments": 6}, id="installments-only"),
+        pytest.param({"installments": 3}, id="reward-and-installments"),
+        pytest.param({**NO_REWARD, "installments": 2}, id="fewest-installments"),
+        pytest.param({**NO_REWARD, "installments": 36}, id="most-installments"),
     ],
 )
 async def test_boundary_campaign_is_accepted(
