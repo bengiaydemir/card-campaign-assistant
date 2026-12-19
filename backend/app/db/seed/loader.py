@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import Base
 from app.db.seed.schemas import AllExceptSeed, CampaignSeed, SeedData
-from app.models import Bank, Campaign, Card, Category, Merchant, campaign_cards
+from app.models import Bank, Campaign, CampaignTier, Card, Category, Merchant, campaign_cards
 
 
 @dataclass
@@ -31,6 +31,7 @@ class SeedReport:
     merchants: int = 0
     campaigns: int = 0
     campaign_cards: int = 0
+    campaign_tiers: int = 0
     # (bank, title) of campaigns in the database that the files do not mention.
     not_in_files: list[tuple[str, str]] = field(default_factory=list)
 
@@ -143,6 +144,16 @@ async def apply_seed(session: AsyncSession, data: SeedData) -> SeedReport:
         if rows:
             await session.execute(insert(campaign_cards), rows)
         report.campaign_cards += len(rows)
+
+        # The same for its tiers: a step removed from the file is removed here too.
+        await session.execute(delete(CampaignTier).where(CampaignTier.campaign_id == campaign_id))
+        tiers = [
+            {"campaign_id": campaign_id, "min_spend": tier.min_spend, "reward_value": tier.value}
+            for tier in campaign.tiers
+        ]
+        if tiers:
+            await session.execute(insert(CampaignTier), tiers)
+        report.campaign_tiers += len(tiers)
 
     in_files = {(bank_ids[c.bank], c.source_url, c.title) for c in data.campaigns}
     existing = await session.execute(

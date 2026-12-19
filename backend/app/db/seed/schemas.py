@@ -10,6 +10,7 @@ from collections import Counter
 from collections.abc import Iterable
 from datetime import date
 from decimal import Decimal
+from itertools import pairwise
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
@@ -72,6 +73,14 @@ class MinSpendSeed(SeedModel):
     per_transaction: bool
 
 
+class TierSeed(SeedModel):
+    """A higher step of a tiered campaign: spending min_spend earns value (a % or TL, as the
+    campaign's reward.calc says)."""
+
+    min_spend: Money
+    value: Money
+
+
 class AllExceptSeed(SeedModel):
     all_except: list[Name] = Field(min_length=1)
 
@@ -87,6 +96,8 @@ class CampaignSeed(SeedModel):
     category: Name | None = None
     reward: RewardSeed
     min_spend: MinSpendSeed | None = None
+    # The steps above the first one; reward and min_spend are the first step.
+    tiers: list[TierSeed] = Field(default_factory=list)
     max_reward: Money | None = None
     channel: Channel
     starts_at: date
@@ -103,7 +114,29 @@ class CampaignSeed(SeedModel):
             raise ValueError("ends_at is before starts_at")
         if isinstance(self.cards, list) and not self.cards:
             raise ValueError("cards is empty: list at least one card, or use 'all'")
+        if self.tiers:
+            self._check_tiers()
         return self
+
+    def _check_tiers(self) -> None:
+        # The database stores each step in its own row and cannot compare them: these
+        # rules live here, on the only path that writes tiers.
+        if self.min_spend is None:
+            raise ValueError("tiers need a min_spend: it is the first step")
+        steps = [(self.min_spend.amount, self.reward.value)]
+        steps += [(tier.min_spend, tier.value) for tier in self.tiers]
+        for (lower_spend, lower_value), (spend, value) in pairwise(steps):
+            if spend <= lower_spend or value <= lower_value:
+                raise ValueError("each tier must need more spending and pay more than the last")
+        top = steps[-1][1]
+        if self.reward.calc is RewardCalc.PERCENT and top > 100:
+            raise ValueError("a percent reward cannot be above 100")
+        if (
+            self.reward.calc is RewardCalc.FIXED
+            and self.max_reward is not None
+            and self.max_reward < top
+        ):
+            raise ValueError("max_reward is below the top tier, which could then never be paid")
 
     def card_names(self) -> list[str]:
         """The card names this entry mentions (included or excluded)."""

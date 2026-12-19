@@ -1,4 +1,5 @@
-# Real campaigns, read by hand from each bank's own page on 2026-12-12 (source_url).
+# Real campaigns, read by hand from each bank's own page on 2026-12-12 (tiered ones on
+# 2026-12-19; see source_url).
 # They expire: this file is development and demo data, and tests never depend on it.
 #
 # Fields:
@@ -9,11 +10,13 @@
 #                        false = spending adds up ("toplamda")
 #   max_reward           TL per customer; omit for no cap. Above reward.value means the
 #                        reward repeats ("her 1.500 TL'ye 100 TL, toplam 500 TL")
+#   tiers                higher steps of a tiered reward, as [{min_spend, value}]; reward
+#                        and min_spend are the first step ("3.000 TL'ye 300, 5.000'e 500")
 #   cards                a list of card names, "all", or {all_except: [names]}
 #
 # Kept out on purpose (see the source page): app-only extras ("BonusFlaş ile +50 TL",
 # "QR ile +20 TL", "Maximum Mobil'den +%10"), "first purchase only" and "one reward per
-# merchant per day" rules, installments and tiered rewards.
+# merchant per day" rules, and installments.
 
 # ------------------------------------------------------------------ Garanti BBVA
 
@@ -96,6 +99,38 @@
   requires_enrollment: true   # Maximum Mobil or İşCep "KATIL"
   cards: {all_except: [Maxipara]}
   source_url: https://www.maximum.com.tr/kampanyalar/adl-maxipuan-kampanyasi
+
+# Tiered: only the first purchase counts, so max_reward is the top step. Left out: an extra
+# 10% (up to 250 TL) for joining through Maximum Mobil.
+- bank: İş Bankası
+  title: "Mavi'de 500 TL'ye Varan MaxiPuan!"
+  merchant: Mavi
+  reward: {calc: fixed, payout: points, value: 300}
+  min_spend: {amount: 3000, per_transaction: true}
+  tiers:
+    - {min_spend: 5000, value: 500}
+  max_reward: 500
+  channel: any                # Mavi stores and mavi.com
+  starts_at: 2026-12-01
+  ends_at: 2026-12-31
+  requires_enrollment: true   # Maximum Mobil or İşCep "KATIL"
+  cards: {all_except: [Maxipara]}
+  source_url: https://www.maximum.com.tr/kampanyalar/mavi-maxipuan-kampanyasi
+
+- bank: İş Bankası
+  title: "Sportive'de 1.000 TL'ye varan MaxiPuan!"
+  merchant: Sportive
+  reward: {calc: fixed, payout: points, value: 500}
+  min_spend: {amount: 7500, per_transaction: true}
+  tiers:
+    - {min_spend: 10000, value: 1000}
+  max_reward: 1000
+  channel: any                # Sportive stores and sportive.com.tr
+  starts_at: 2026-12-01
+  ends_at: 2026-12-31
+  requires_enrollment: true   # Maximum Mobil or İşCep "KATIL"
+  cards: all                  # Maximum, Maximiles, Bankamatik and Maxipara cards
+  source_url: https://www.maximum.com.tr/kampanyalar/sportivede-maxipuan-kampanyasi
 
 # ------------------------------------------------------------------ Akbank
 

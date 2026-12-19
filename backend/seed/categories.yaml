@@ -8,7 +8,7 @@
   merchants: []
 
 - name: Giyim
-  merchants: [FLO, adL]
+  merchants: [FLO, adL, Mavi, Sportive]
 
 - name: Ev & Yaşam
   merchants: [Madame Coco]

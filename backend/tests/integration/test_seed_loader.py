@@ -9,7 +9,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.seed.__main__ import main
 from app.db.seed.loader import apply_seed, selected_cards
 from app.db.seed.schemas import CampaignSeed, SeedData
-from app.models import Campaign, Card, Category, Merchant, Payout, RewardCalc, campaign_cards
+from app.models import (
+    Campaign,
+    CampaignTier,
+    Card,
+    Category,
+    Merchant,
+    Payout,
+    RewardCalc,
+    campaign_cards,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -110,6 +119,39 @@ async def test_card_list_is_replaced_not_merged(session: AsyncSession) -> None:
     await apply_seed(session, seed(campaigns=[campaign(cards={"all_except": ["Debit"]})]))
 
     assert await linked_cards(session) == {"Gold", "Silver"}
+
+
+async def stored_tiers(session: AsyncSession) -> list[tuple[Decimal, Decimal]]:
+    rows = await session.execute(
+        select(CampaignTier.min_spend, CampaignTier.reward_value).order_by(CampaignTier.min_spend)
+    )
+    return [(spend, value) for spend, value in rows]
+
+
+def tiered(*tiers: tuple[int, int]) -> dict[str, Any]:
+    return campaign(
+        max_reward=1000, tiers=[{"min_spend": spend, "value": value} for spend, value in tiers]
+    )
+
+
+async def test_tiers_are_written(session: AsyncSession) -> None:
+    report = await apply_seed(session, seed(campaigns=[tiered((2000, 250), (5000, 1000))]))
+
+    assert report.campaign_tiers == 2
+    assert await stored_tiers(session) == [
+        (Decimal("2000"), Decimal("250")),
+        (Decimal("5000"), Decimal("1000")),
+    ]
+
+
+async def test_tiers_are_replaced_not_merged(session: AsyncSession) -> None:
+    await apply_seed(session, seed(campaigns=[tiered((2000, 250), (5000, 1000))]))
+
+    await apply_seed(session, seed(campaigns=[tiered((3000, 400))]))
+    assert await stored_tiers(session) == [(Decimal("3000"), Decimal("400"))]
+
+    await apply_seed(session, seed())
+    assert await stored_tiers(session) == []
 
 
 async def test_merchant_moves_with_its_category(session: AsyncSession) -> None:

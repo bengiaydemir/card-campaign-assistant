@@ -40,13 +40,14 @@ async def main(directory: Path) -> int:
 
     logger.info(
         "Seed loaded: %d banks, %d cards, %d categories, %d merchants, %d campaigns "
-        "(%d card links)",
+        "(%d card links, %d higher tiers)",
         report.banks,
         report.cards,
         report.categories,
         report.merchants,
         report.campaigns,
         report.campaign_cards,
+        report.campaign_tiers,
     )
     for bank, title in report.not_in_files:
         logger.warning("In the database but not in the seed files (kept): %s - %s", bank, title)

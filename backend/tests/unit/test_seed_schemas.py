@@ -1,3 +1,4 @@
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -114,6 +115,84 @@ def test_invalid_campaign_is_rejected(overrides: dict[str, Any], message: str) -
 )
 def test_boundary_campaign_is_accepted(overrides: dict[str, Any]) -> None:
     CampaignSeed.model_validate(campaign(**overrides))
+
+
+# ---------------------------------------------------------------- tiers
+
+# The fixture campaign is the first step: 10% from 500 TL, capped at 200 TL.
+FIXED_FIRST_STEP: dict[str, Any] = {
+    "reward": {"calc": "fixed", "payout": "points", "value": 300},
+    "min_spend": {"amount": 3000, "per_transaction": True},
+    "max_reward": 500,
+}
+
+
+def test_tiered_campaign_is_accepted() -> None:
+    parsed = CampaignSeed.model_validate(
+        campaign(**FIXED_FIRST_STEP, tiers=[{"min_spend": 5000, "value": 500}])
+    )
+
+    assert [(tier.min_spend, tier.value) for tier in parsed.tiers] == [
+        (Decimal("5000"), Decimal("500"))
+    ]
+
+
+def test_campaign_without_tiers_has_none() -> None:
+    assert CampaignSeed.model_validate(campaign()).tiers == []
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        pytest.param(
+            {"min_spend": None, "tiers": [{"min_spend": 5000, "value": 500}]},
+            "tiers need a min_spend",
+            id="no-first-step",
+        ),
+        pytest.param(
+            {"tiers": [{"min_spend": 3000, "value": 400}]},
+            "need more spending and pay more",
+            id="same-spend-as-first",
+        ),
+        pytest.param(
+            {"tiers": [{"min_spend": 5000, "value": 300}]},
+            "need more spending and pay more",
+            id="same-pay-as-first",
+        ),
+        pytest.param(
+            {"tiers": [{"min_spend": 7000, "value": 700}, {"min_spend": 5000, "value": 500}]},
+            "need more spending and pay more",
+            id="out-of-order",
+        ),
+        pytest.param(
+            {"tiers": [{"min_spend": 5000, "value": 600}]},
+            "max_reward is below the top tier",
+            id="cap-below-top",
+        ),
+        pytest.param(
+            {"tiers": [{"min_spend": 5000, "value": 0}]}, "greater than 0", id="zero-value"
+        ),
+        pytest.param(
+            {"tiers": [{"min_spend": 5000, "value": 500, "rate": 1}]},
+            "Extra inputs are not permitted",
+            id="misspelt-key",
+        ),
+    ],
+)
+def test_invalid_tiers_are_rejected(overrides: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        CampaignSeed.model_validate(campaign(**(FIXED_FIRST_STEP | overrides)))
+
+
+def test_percent_tier_cannot_go_above_100() -> None:
+    # The fixture is a 10% campaign; its tiers are percentages too.
+    with pytest.raises(ValidationError, match="percent reward cannot be above 100"):
+        CampaignSeed.model_validate(campaign(tiers=[{"min_spend": 1000, "value": "100.01"}]))
+
+
+def test_percent_tier_may_pass_the_cap() -> None:
+    # A cap on a percent reward limits the TL amount, not the rate: no conflict to report.
+    CampaignSeed.model_validate(campaign(tiers=[{"min_spend": 1000, "value": 20}]))
 
 
 # ---------------------------------------------------------------- references between files
