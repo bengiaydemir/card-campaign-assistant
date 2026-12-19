@@ -1,33 +1,15 @@
-from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_session
 from app.models import Card, Merchant
 from tests.integration.test_recommendation_service import CARD, MARKET, campaign, id_of, load
 
 pytestmark = pytest.mark.integration
 
 URL = "/api/v1/recommendations"
-
-
-@pytest.fixture
-async def api(app: FastAPI, session: AsyncSession) -> AsyncIterator[AsyncClient]:
-    """A client whose requests use the test's session, so they see its rows and everything
-    is rolled back afterwards."""
-
-    async def test_session() -> AsyncIterator[AsyncSession]:
-        yield session
-
-    app.dependency_overrides[get_session] = test_session
-    transport = ASGITransport(app=app, raise_app_exceptions=False)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        yield client
-    app.dependency_overrides.clear()
 
 
 async def body(session: AsyncSession, **overrides: Any) -> dict[str, Any]:
