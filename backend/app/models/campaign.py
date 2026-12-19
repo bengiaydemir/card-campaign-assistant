@@ -103,6 +103,32 @@ class Campaign(Base):
     requires_enrollment: Mapped[bool]
 
 
+class CampaignTier(Base):
+    """A higher step of a tiered campaign ("3.000 TL'ye 300 TL, 5.000 TL'ye 500 TL").
+
+    The campaign's own min_spend and reward_value are the first step; only the higher ones
+    are stored here, so no amount is kept twice. A purchase earns the highest step it reaches,
+    calculated as the campaign's reward_calc says.
+
+    Rules across rows (a step needs a campaign minimum; amounts rise from step to step) are
+    checked by the seed validation: a CHECK constraint can only see its own row.
+    """
+
+    __tablename__ = "campaign_tiers"
+    __table_args__ = (
+        CheckConstraint("min_spend > 0", name="min_spend_positive"),
+        CheckConstraint("reward_value > 0", name="reward_value_positive"),
+    )
+
+    # A step means nothing without its campaign, so it goes with it. The primary key also
+    # rules out two steps at the same amount.
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("campaigns.id", ondelete="CASCADE"), primary_key=True
+    )
+    min_spend: Mapped[Decimal] = mapped_column(MONEY, primary_key=True)
+    reward_value: Mapped[Decimal] = mapped_column(MONEY)
+
+
 # Which cards a campaign is valid on: banks often exclude some of their own cards (business,
 # debit, co-branded). bank_id is repeated here so that both foreign keys can include it: the
 # database itself then rejects linking a campaign to another bank's card.

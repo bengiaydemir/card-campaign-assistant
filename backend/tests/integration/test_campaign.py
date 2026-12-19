@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import (
     Bank,
     Campaign,
+    CampaignTier,
     Card,
     Category,
     Channel,
@@ -314,3 +315,63 @@ async def test_linked_card_cannot_be_deleted(
     await session.delete(card)
     with pytest.raises(IntegrityError, match="fk_campaign_cards_card_id_cards"):
         await session.flush()
+
+
+# ---------------------------------------------------------------- campaign_tiers
+
+
+async def count_tiers(session: AsyncSession) -> int:
+    return int(await session.scalar(select(func.count()).select_from(CampaignTier)) or 0)
+
+
+async def test_tier_is_saved(session: AsyncSession, campaign: Campaign) -> None:
+    session.add(CampaignTier(campaign_id=campaign.id, min_spend=Decimal("5000"), reward_value=500))
+    await session.flush()
+
+    assert await count_tiers(session) == 1
+
+
+@pytest.mark.parametrize(
+    ("overrides", "constraint"),
+    [
+        pytest.param({"min_spend": 0}, "ck_campaign_tiers_min_spend_positive", id="zero-min"),
+        pytest.param({"reward_value": 0}, "ck_campaign_tiers_reward_value_positive", id="zero"),
+        pytest.param({"campaign_id": -1}, "fk_campaign_tiers_campaign_id_campaigns", id="orphan"),
+    ],
+)
+async def test_invalid_tier_is_rejected(
+    session: AsyncSession, campaign: Campaign, overrides: dict[str, Any], constraint: str
+) -> None:
+    fields: dict[str, Any] = {
+        "campaign_id": campaign.id,
+        "min_spend": Decimal("5000"),
+        "reward_value": Decimal("500"),
+    }
+    session.add(CampaignTier(**(fields | overrides)))
+
+    with pytest.raises(IntegrityError, match=constraint):
+        await session.flush()
+
+
+async def test_two_tiers_at_the_same_amount_are_rejected(
+    session: AsyncSession, campaign: Campaign
+) -> None:
+    statement = insert(CampaignTier).values(
+        campaign_id=campaign.id, min_spend=Decimal("5000"), reward_value=Decimal("500")
+    )
+    await session.execute(statement)
+
+    with pytest.raises(IntegrityError, match="pk_campaign_tiers"):
+        await session.execute(statement)
+
+
+async def test_deleting_campaign_removes_its_tiers(
+    session: AsyncSession, campaign: Campaign
+) -> None:
+    session.add(CampaignTier(campaign_id=campaign.id, min_spend=Decimal("5000"), reward_value=500))
+    await session.flush()
+
+    await session.delete(campaign)
+    await session.flush()
+
+    assert await count_tiers(session) == 0
