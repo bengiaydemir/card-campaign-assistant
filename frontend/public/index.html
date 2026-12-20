@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Kart Kampanya Asistanı</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <!-- Module scripts are deferred: the page is parsed before the script runs. -->
   <script type="module" src="app.js"></script>
@@ -16,6 +17,55 @@
 
   <main>
     <p id="status" role="status"></p>
+
+    <!-- Forms never navigate: the script handles submit, and the CSP sets form-action 'none'. -->
+    <section id="auth">
+      <h2>Giriş</h2>
+      <div class="forms">
+        <form id="login-form">
+          <h3>Giriş yap</h3>
+          <label>Kullanıcı adı
+            <input name="username" autocomplete="username" autocapitalize="none"
+                   spellcheck="false" maxlength="32" required>
+          </label>
+          <label>Parola
+            <input name="password" type="password" autocomplete="current-password"
+                   maxlength="128" required>
+          </label>
+          <button type="submit">Giriş yap</button>
+        </form>
+
+        <form id="register-form">
+          <h3>Kayıt ol</h3>
+          <label>Kullanıcı adı
+            <input name="username" autocomplete="username" autocapitalize="none"
+                   spellcheck="false" maxlength="32" required>
+          </label>
+          <small>3–32 karakter: küçük harf, rakam, alt çizgi.</small>
+          <label>Parola
+            <input name="password" type="password" autocomplete="new-password"
+                   minlength="15" maxlength="128" required>
+          </label>
+          <small>En az 15 karakter. Uzun bir cümle iyi bir paroladır.</small>
+          <button type="submit">Kayıt ol</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="wallet" hidden>
+      <div class="row">
+        <h2>Cüzdanım</h2>
+        <span><span id="signed-in-as"></span> <button id="sign-out" type="button">Çıkış yap</button></span>
+      </div>
+      <ul id="wallet-cards"></ul>
+      <p id="wallet-empty" hidden>Cüzdanınızda henüz kart yok.</p>
+      <form id="add-card-form" class="row">
+        <label>Kart ekle
+          <select name="card" id="add-card-select" required></select>
+        </label>
+        <button type="submit">Ekle</button>
+      </form>
+    </section>
 
     <section id="catalog">
       <h2>Desteklenen kartlar</h2>

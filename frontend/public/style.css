@@ -21,3 +21,54 @@ section {
 .error {
   color: #cf222e;
 }
+
+[hidden] {
+  display: none !important;
+}
+
+.forms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1rem;
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+form.row,
+.row {
+  flex-direction: row;
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+input,
+select,
+button {
+  font: inherit;
+  padding: 0.35rem 0.5rem;
+}
+
+h3 {
+  margin: 0;
+}
+
+small {
+  color: #59636e;
+}
+
+#wallet-cards li {
+  margin-bottom: 0.25rem;
+}
