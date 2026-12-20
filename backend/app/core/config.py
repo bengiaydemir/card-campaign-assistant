@@ -79,6 +79,23 @@ class Settings(BaseSettings):
     # stolen token is only useful until it expires.
     access_token_minutes: int = Field(default=15, ge=1, le=60)
 
+    # --- Free-text purchases (LLM)
+    # "mock" understands simple texts by rules and needs nothing running; "ollama" asks a
+    # local model, so no text ever leaves the machine.
+    llm_provider: Literal["mock", "ollama"] = "mock"
+    # Set from configuration only, never from a request: there is no SSRF path to it.
+    ollama_url: str = "http://localhost:11434"
+    ollama_model: str = "gemma3:4b"
+    # A small model on a CPU can take tens of seconds; past this the request fails cleanly.
+    llm_timeout_seconds: float = Field(default=60, gt=0, le=300)
+
+    @field_validator("ollama_url")
+    @classmethod
+    def _http_url(cls, url: str) -> str:
+        if not url.startswith(("http://", "https://")):
+            raise ValueError("OLLAMA_URL must be an http(s) URL")
+        return url.rstrip("/")
+
     # JSON list, e.g. CORS_ORIGINS='["http://localhost:3000"]'. Empty = no cross-origin access.
     cors_origins: list[str] = []
 

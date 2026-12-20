@@ -112,6 +112,10 @@ services:
       <<: *backend-env
       # Only the API signs and checks login tokens: no other container gets this secret.
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is not set - copy .env.example to .env}
+      # Free-text purchases: "mock" (rules, nothing to run) or "ollama" (the service below).
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma3:4b}
     ports:
       # Bound to loopback only: Docker publishes on 0.0.0.0 by default, which would expose
       # the API to the whole network. In production a TLS-terminating reverse proxy sits in front.
@@ -141,5 +145,30 @@ services:
       retries: 3
     restart: unless-stopped
 
+  # Optional local model for free-text purchases, started only with its profile:
+  #   docker compose --profile llm up -d
+  #   docker compose exec ollama ollama pull gemma3:4b      (once; a few GB)
+  # and LLM_PROVIDER=ollama in .env. Text sent to it never leaves the machine.
+  ollama:
+    <<: *hardening
+    profiles: ["llm"]
+    # Pinned by digest; a release at least a week old (same cooldown as Dependabot).
+    image: ollama/ollama:0.40.22@sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06
+    cap_drop:
+      - ALL
+    # No published port: only the api reaches it, over the internal network.
+    volumes:
+      - ollama-models:/root/.ollama
+    # A model can take several GB of memory: cap it so it cannot starve the host.
+    mem_limit: ${OLLAMA_MEM_LIMIT:-8g}
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    restart: unless-stopped
+
 volumes:
   pgdata:
+  ollama-models:

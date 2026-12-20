@@ -8,6 +8,7 @@ dependencies = [
     "argon2-cffi>=25.1",
     "asyncpg>=0.30",
     "fastapi>=0.115",
+    "httpx>=0.28",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
     "pyjwt>=2.10",
@@ -19,7 +20,6 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28",
     "mypy>=1.13",
     "pre-commit>=4.0",
     "pytest>=8.3",

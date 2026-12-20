@@ -25,6 +25,8 @@ def test_settings() -> Settings:
             "db_name": base.test_db_name,
             # Tokens minted in tests never need the real key.
             "jwt_secret": SecretStr("test-jwt-secret-of-at-least-32-bytes"),
+            # Tests never call a real model, whatever the developer's .env says.
+            "llm_provider": "mock",
         }
     )
 

@@ -18,13 +18,16 @@ from app.core.logging import configure_logging
 from app.core.rate_limit import RateLimits
 from app.core.security_headers import SecurityHeadersMiddleware
 from app.db.session import create_engine, create_sessionmaker
+from app.llm.factory import create_parser
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
-    # Close pooled DB connections on shutdown.
+    # Close pooled DB connections and the model service client on shutdown.
     await app.state.engine.dispose()
+    if app.state.llm_client is not None:
+        await app.state.llm_client.aclose()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -47,6 +50,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = create_engine(settings)
     app.state.sessionmaker = create_sessionmaker(app.state.engine)
     app.state.rate_limits = RateLimits()
+    app.state.parser, app.state.llm_client = create_parser(settings)
 
     app.add_middleware(
         CORSMiddleware,
