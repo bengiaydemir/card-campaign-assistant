@@ -6,6 +6,7 @@ from app.models.campaign import Campaign, CampaignTier, campaign_cards
 from app.models.card import Card
 from app.models.category import Category
 from app.models.merchant import Merchant
+from app.models.user import User
 
 __all__ = [
     "Bank",
@@ -17,5 +18,6 @@ __all__ = [
     "Merchant",
     "Payout",
     "RewardCalc",
+    "User",
     "campaign_cards",
 ]
