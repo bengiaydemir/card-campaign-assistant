@@ -21,8 +21,8 @@ The project is built **secure by design**: see [Security](#security) and the
 |---|---|---|
 | 0 | Repo skeleton, Docker, CI, health checks, security baseline | ✅ |
 | 1 | Data model, real seed data, recommendation engine, recommendation and catalog endpoints | ✅ |
-| 2 | Users, JWT login, each user's own cards, rate limiting | ⏳ |
-| 3 | LLM adapter: free text → structured purchase (mock + one free provider) | |
+| 2 | Users, JWT login, each user's own cards, rate limiting | ✅ |
+| 3 | LLM adapter: free text → structured purchase (mock + one free provider) | ⏳ |
 | 4 | Simple one-page frontend | |
 
 **Future work** (designed, not scheduled): a worker that collects campaign pages and extracts
@@ -63,7 +63,7 @@ flowchart LR
 | `repositories/` | Database access; every query lives here. |
 | `models/` | SQLAlchemy ORM models. |
 | `schemas/` | Pydantic request/response schemas (independent of the ORM). |
-| `core/` | Settings, logging, error handling, security headers, (later) JWT. |
+| `core/` | Settings, logging, error handling, security headers, password hashing, access tokens, rate limits. |
 | `db/` | Engine, session, declarative base, role provisioning. |
 | `worker/` | Background process (same image as the API, separate container). |
 | `engine/` *(Stage 1)* | Recommendation/calculation engine: framework-free, pure Python. |
@@ -249,16 +249,36 @@ it. The full analysis (data flows, trust boundaries, STRIDE, accepted risks) is 
 | Campaign data | Seed files validated by Pydantic (unknown keys refused, rules across tier rows, names resolved) before one transaction writes them; the loader never deletes | Silent typos, half-loaded data |
 | Campaign data | `source_url` must be `https://` (database and seed) | A `javascript:` or `data:` link reaching a browser (stored XSS) |
 | Campaign data | Every campaign keeps its source URL | Untraceable rules: each one can be checked against the bank's page |
-| API input | Strict request schemas: unknown fields refused, bounded amount, ids within PostgreSQL `int4`, at most 20 distinct cards | Mass assignment, oversized work per request, driver errors surfacing as 500s |
+| API input | Strict request schemas: unknown fields refused, bounded amount, ids within PostgreSQL `int4` | Mass assignment, oversized work per request, driver errors surfacing as 500s |
 | API input | The merchant's category is read from the database, never from the client | A request pairing a merchant with a category it does not belong to |
 | API errors | An unknown merchant is a 422 shaped like any validation error, saying nothing about the database | Enumeration and information disclosure |
 | Containers | CI rebuilds the image's base and runtime stages without cache, so every image gets the day's Debian security updates | A cached layer silently shipping CVEs fixed since |
+
+### In place (Stage 2)
+
+| Area | Control | Threat it addresses |
+|---|---|---|
+| Accounts | Username and password only, no email or real name; usernames lower-case ASCII (checked by the database too) | Personal data in a leak; look-alike accounts ("Ali", "ali", Cyrillic "а") |
+| Passwords | Argon2id (RFC 9106 low-memory profile, per-hash salt), 15–128 characters with no composition rules (NIST SP 800-63B); a CHECK constraint makes a plain password impossible to store; old hashes upgraded at login | Offline cracking of a leaked table; predictable passwords |
+| Login | One answer for an unknown username and a wrong password, and the same Argon2 work for both (a dummy hash) | Username enumeration through messages or response times |
+| Tokens | HS256 access tokens valid 15 minutes, carrying only the user id; the algorithm is pinned and `sub`, `iat`, `exp` are required | Forged tokens (`alg: none`, algorithm confusion); long-lived stolen tokens |
+| Tokens | Signing key from `JWT_SECRET`, at least 32 characters, given only to the API container (not the worker or the database jobs); the `.env.example` placeholder is refused in production | Key reuse or leakage; minting tokens from a compromised worker |
+| Tokens | The user is loaded from the database on every request | A deleted account's tokens keep working until they expire |
+| Own cards | No user id in any path; every wallet query filters on the user from the token; tested across two users | IDOR: reading or changing another user's cards |
+| Own cards | Recommendations compare only the user's cards; the request cannot name cards | Choosing cards one does not carry |
+| Own cards | At most 20 cards per wallet, the user's row locked while adding | Oversized work per recommendation; a race past the limit |
+| Rate limits | Login 10/min and registration 5/h per client address, recommendations 60/min per user; 429 with `Retry-After`; checked before any password hashing | Online password guessing, mass sign-ups, CPU and memory exhaustion through Argon2 |
+| Rate limits | IPv6 clients counted per /64; the counter table is bounded (expired keys swept, new keys refused past 100,000) | Rotating addresses to dodge the limit; memory exhaustion of the limiter itself |
+
+**Behind a reverse proxy:** the rate limits key on `request.client`, which uvicorn takes from
+`X-Forwarded-For` only when the request comes from a trusted proxy. Set uvicorn's
+`FORWARDED_ALLOW_IPS` to the proxy's address; otherwise every user appears as the proxy and
+they all share one limit.
 
 ### Planned, by stage
 
 | Stage | Feature | Threats to design for |
 |---|---|---|
-| 2 | Users, JWT login, own cards | Credential stuffing/brute force, token theft and lifetime, IDOR (every card query scoped to the user), rate limiting, audit logging |
 | 3 | LLM adapter | Prompt injection, output validation against a strict schema, LLM cost exhaustion, personal data sent to the provider |
 | 4 | Frontend | XSS, token storage in the browser, CSP for the web app |
 
@@ -273,6 +293,19 @@ it. The full analysis (data flows, trust boundaries, STRIDE, accepted risks) is 
   earlier purchases yet, so it never promises a reward that depends on them.
 - **Ambiguous terms are stored at their best.** "2 veya 3 taksit" is stored as 3, "8 aya varan
   taksit" as 8; the source link lets the user check.
+- **No password reset.** There is no email address to send a reset link to (data
+  minimisation); a forgotten password means a new account.
+- **No logout or token revocation.** There is no refresh token and no server-side token list:
+  logging out means the client drops the token, and a stolen token works until it expires
+  (at most 15 minutes) unless the account is deleted.
+- **Registration tells whether a username is taken.** Unavoidable without an email address to
+  confirm through; registration is rate limited instead.
+- **Rate limits are per process.** Counters live in memory: with several instances or workers
+  each counts on its own, and a restart resets them. A shared store (Redis) would fix that.
+- **No login lockout per account.** Limits are per address only: a per-account limit would let
+  anyone lock a victim out, and with 15+ character passwords online guessing gets nowhere.
+- **No audit log yet.** Logins and wallet changes are not recorded for later review (future
+  work).
 - **Left out on purpose:** app-only extras ("+50 TL with BonusFlaş"), "first purchase only" and
   "once per day" rules. Every offer links to its full terms.
 

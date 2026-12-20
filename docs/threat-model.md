@@ -5,7 +5,7 @@ boundaries, then STRIDE per element. Each threat has a status: **Done** (impleme
 tested), **Planned** (designed for a specific stage) or **Accepted** (residual risk, with the
 reason).
 
-*Last updated: Stage 1 (data model, seed data, engine, recommendation and catalog endpoints).*
+*Last updated: Stage 2 (accounts, login with access tokens, each user's own cards, rate limits).*
 
 ## 1. System overview
 
@@ -57,6 +57,7 @@ flowchart LR
 | A user's card portfolio and purchase intents | A financial profile of a real person (personal data under KVKK/GDPR) | High |
 | Integrity of campaign rules | Wrong rules mean wrong recommendations and real financial loss for users | High |
 | Database credentials (app, migrator, admin) | Lead to data theft or tampering | High |
+| Token signing key (`JWT_SECRET`) | Whoever holds it can mint a token for any user | High |
 | LLM API key and quota | Cost abuse, denial of service | Medium |
 | Availability of the API | Core function | Medium |
 
@@ -66,21 +67,30 @@ flowchart LR
 
 | STRIDE | Threat | Control | Status |
 |---|---|---|---|
-| S | Credential stuffing / brute force on login | Rate limit per IP and account, Argon2id password hashes, generic error messages | Planned (Stage 2) |
-| S | Stolen or forged JWT | Short-lived access tokens, strong signing key from the environment, `alg` pinned, `exp`/`iat`/`aud` validated | Planned (Stage 2) |
+| S | Credential stuffing / brute force on login | Login limited to 10 attempts a minute per client address (IPv6 per /64); passwords of 15+ characters; Argon2id hashes; one error message for every failure. No per-account limit: it would let anyone lock a victim out | Done |
+| S | Username enumeration on login, through messages or timing | Same 401 for an unknown username and a wrong password; an unknown username is checked against a dummy Argon2 hash, so both cost the same time | Done |
+| S | Username enumeration on registration | A taken name gets a 409: unavoidable without an email address to confirm through. Registration limited to 5 an hour per client address | Accepted |
+| S | Forged JWT (`alg: none`, algorithm confusion, tampered claims) | HS256 pinned on decode, never taken from the token's header; `sub`, `iat`, `exp` required; `sub` must be an ASCII integer. Tested with each forgery | Done |
+| S | Weak or leaked signing key | `JWT_SECRET` from the environment, at least 32 characters (RFC 7518), the `.env.example` placeholder refused in production; only the API container receives it | Done |
+| S | Stolen access token | Valid 15 minutes and carries only the user id; HTTPS and `no-store` responses (TB1). No refresh token, no revocation list: a stolen token works until it expires | Accepted (short lifetime) |
+| S | Token of a deleted account | The user is loaded from the database on every request; a missing user gets the same 401 | Done |
 | T | Tampered input (mass assignment, type confusion) | Pydantic schemas with explicit fields for every request, unknown fields refused; ORM models never bound to input | Done |
 | T | A request pairs a merchant with another category to reach its campaigns | The category is read from the merchant's row, never taken from the client | Done |
-| R | User denies an action; admin actions untraceable | Structured audit log for login and admin actions | Planned (Stage 2) |
+| R | User denies an action; logins and wallet changes untraceable | Structured audit log for logins and wallet changes | Future work |
 | I | Stack traces or internals in error responses | Generic 500 body, details only in server logs | Done |
 | I | Personal data cached by browsers or proxies | `Cache-Control: no-store` on every response | Done |
 | I | Fingerprinting and API discovery | No `Server` header; Swagger/OpenAPI disabled in production | Done |
 | I | Cross-origin reads from a malicious site | Explicit CORS origins (`*`/`null` rejected at startup), no credentialed CORS, HTTPS-only origins in production | Done |
 | I | Clickjacking, MIME sniffing | `X-Frame-Options: DENY`, `CSP: frame-ancestors 'none'`, `nosniff`; HSTS in production | Done |
-| D | Oversized requests multiply the work per call | Bounded amount, at most 20 distinct cards, ids within PostgreSQL `int4` (refused as 422 before any query, not a driver error) | Done |
-| D | Endpoints called in a loop to block the service | Per-client rate limits | Planned (Stage 2) |
+| D | Oversized requests multiply the work per call | Bounded amount, at most 20 cards per wallet, ids within PostgreSQL `int4` (refused as 422 before any query, not a driver error) | Done |
+| D | Endpoints called in a loop to block the service | Login 10/min and registration 5/h per client address, recommendations 60/min per user; 429 with `Retry-After` | Done |
+| D | Login used to exhaust CPU and memory (each attempt runs a 64 MiB Argon2 hash) | The rate limit is checked before any hashing; passwords are at most 128 characters | Done |
+| D | The rate limiter's own memory exhausted by many addresses | At most `limit` timestamps per key; expired keys swept every window; past 100,000 keys new ones are refused (fail closed) | Done |
+| D | Rate limits bypassed with several instances, or by spoofing `X-Forwarded-For` | Counters are per process (one instance for now); `X-Forwarded-For` is trusted only from uvicorn's `FORWARDED_ALLOW_IPS` | Accepted (single instance) |
 | D | LLM endpoint abused to burn quota or block the service | Per-user rate limits, input length limits, request timeouts | Planned (Stage 3) |
 | I | Error responses reveal what the database holds | An unknown merchant is a 422 shaped like any validation error, with no detail about the database | Done |
-| E | Horizontal privilege escalation (IDOR: another user's cards) | Every query scoped to the authenticated user in the repository layer; tests for cross-user access. Until then the request names catalog cards, which hold no personal data | Planned (Stage 2) |
+| E | Horizontal privilege escalation (IDOR: another user's cards) | No user id in any path; the user always comes from the token, and every wallet query in the repository filters on it; tests with two users reading and deleting across wallets | Done |
+| E | A recommendation uses cards the user does not carry | The request cannot name cards (`card_ids` is refused); only the user's wallet is compared | Done |
 | E | Running production with development defaults | Startup fails on placeholder/short passwords or non-HTTPS origins in production | Done |
 
 ### Database (TB2)
@@ -155,6 +165,11 @@ seed validation, with readable errors, and by the database, whatever path writes
 | Debian packages fixed after the pinned base image was built | Every build installs the day's security updates, and CI rebuilds those stages without cache; Dependabot also refreshes the digest. Builds are therefore not bit-for-bit reproducible | Weekly (Dependabot) |
 | Unencrypted traffic between containers | Single host, isolated Docker network | If the database moves to another host |
 | Development placeholders in `.env.example` | Rejected at startup in production | — |
+| Access tokens cannot be revoked; no logout on the server | Tokens live 15 minutes and are checked against the user table on every request; a revocation list or refresh tokens add state for little gain at this size | If sessions must be ended remotely |
+| No password reset | No email address is kept (data minimisation) | If accounts gain value worth recovering |
+| Registration reveals whether a username is taken | No email to confirm through; rate limited | — |
+| Rate limit counters are per process and reset on restart | One instance; Redis would add a service to run and secure | When running more than one instance |
+| No `aud` claim | One service signs and verifies the tokens; an audience matters only when several services accept them | If another service starts accepting these tokens |
 
 ## 5. Out of scope
 
