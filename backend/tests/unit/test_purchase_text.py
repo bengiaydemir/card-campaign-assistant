@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.llm.types import ParsedPurchase
-from app.services.purchase_text import Catalog, NotUnderstoodError, resolve
+from app.services.purchase_text import Catalog, NotUnderstoodError, ground, named_in, resolve
 
 CATALOG = Catalog(categories={"Market": 1, "Giyim": 2}, merchants={"Migros": 10, "Mavi": 20})
 
@@ -91,3 +91,48 @@ def test_catalog_names_are_sorted_and_hold_nothing_else() -> None:
     assert names.categories == ["Giyim", "Market"]
     assert names.merchants == ["Mavi", "Migros"]
     assert set(names.model_dump()) == {"categories", "merchants"}
+
+
+# ---------------------------------------------------------------- grounding
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        pytest.param("Mavi", "Mavi'den kot", id="with-suffix"),
+        pytest.param("Shell Recharge", "Shell'de şarj", id="first-word"),
+        pytest.param("Amazon.com.tr", "amazon'dan kulaklık", id="punctuated-name"),
+        pytest.param("İstikbal", "istikbal mobilya", id="turkish-capital-i"),
+        pytest.param("FLO", "flo ayakkabı", id="lower-case"),
+    ],
+)
+def test_merchant_named_in_the_text(name: str, text: str) -> None:
+    assert named_in(name, text)
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        pytest.param("FLO", "markette 1.200 TL", id="absent"),
+        pytest.param("Mavi", "lacivert ve kavimavi", id="inside-another-word"),
+        pytest.param("Mudo", "", id="empty-text"),
+    ],
+)
+def test_merchant_not_named_in_the_text(name: str, text: str) -> None:
+    assert not named_in(name, text)
+
+
+def test_ungrounded_merchant_is_dropped_but_the_category_stays() -> None:
+    # A real answer from gemma3:4b to "markette 1.200 TL": a shoe store nobody mentioned.
+    answer = parsed(merchant="FLO", category="Market")
+
+    grounded = ground(answer, "markette 1.200 TL alışveriş yapacağım")
+
+    assert (grounded.merchant, grounded.category) == (None, "Market")
+    assert grounded.amount == Decimal(1200)
+
+
+def test_grounded_merchant_is_kept() -> None:
+    answer = parsed(merchant="Mavi")
+
+    assert ground(answer, "Mavi'den 1.200 TL").merchant == "Mavi"

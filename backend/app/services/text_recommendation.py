@@ -13,7 +13,7 @@ from app.schemas.recommendation import (
     TextRecommendationResponse,
     Understood,
 )
-from app.services.purchase_text import Catalog, resolve
+from app.services.purchase_text import Catalog, ground, resolve
 from app.services.recommendation import recommendations
 
 
@@ -37,7 +37,7 @@ async def recommend_from_text(
     something a recommendation needs."""
     catalog = await load_catalog(session)
     # Only the text and the catalog's names go to the parser: no user, no cards.
-    parsed = await parser.parse(request.text, catalog.names())
+    parsed = ground(await parser.parse(request.text, catalog.names()), request.text)
     purchases = resolve(parsed, catalog, request.on)
     results = []
     for purchase in purchases:

@@ -63,6 +63,8 @@ async def test_request_constrains_the_answer() -> None:
     schema = body["format"]
     assert schema["additionalProperties"] is False
     assert set(schema["required"]) == {"amount", "channel", "merchant", "category"}
+    # Not nullable: a small model picks null for every text when offered it.
+    assert schema["properties"]["amount"] == {"type": "number", "minimum": 0}
     # Only catalog names (or null) can be chosen.
     assert schema["properties"]["merchant"]["enum"] == ["Mavi", "Migros", None]
     assert schema["properties"]["category"]["enum"] == ["Giyim", "Market", None]
@@ -86,6 +88,12 @@ async def test_user_text_is_only_data_inside_its_tags() -> None:
     assert user["content"].count("</purchase>") == 1
     assert user["content"].endswith("\u2039purchase\u203a</purchase>")
     assert "\u2039/purchase\u203a" in user["content"]
+
+
+async def test_zero_amount_means_no_price() -> None:
+    parsed = await parse_with(lambda _: httpx.Response(200, json=reply(ANSWER | {"amount": 0})))
+
+    assert parsed.amount is None
 
 
 @pytest.mark.parametrize(

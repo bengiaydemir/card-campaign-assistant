@@ -6,11 +6,13 @@ model cannot invent a merchant), the amount must fit a request's limits, and a m
 answer is an error rather than a guess.
 """
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from typing import Literal, get_args
 
+from app.llm.mock import turkish_lower
 from app.llm.types import CatalogNames, ParsedPurchase
 from app.schemas.recommendation import RecommendationRequest
 
@@ -34,6 +36,29 @@ class NotUnderstoodError(Exception):
     def __init__(self, field: Literal["amount", "target"]) -> None:
         super().__init__(field)
         self.field = field
+
+
+def named_in(name: str, text: str) -> bool:
+    """Whether the first word of ``name`` starts a word of ``text``, with Turkish case
+    rules: "Shell Recharge" is named in "Shell'de şarj", "Amazon.com.tr" in "Amazon'dan"."""
+    first_word = re.split(r"[\W_]+", turkish_lower(name), maxsplit=1)[0]
+    return (
+        bool(first_word)
+        and re.search(rf"(?<!\w){re.escape(first_word)}", turkish_lower(text)) is not None
+    )
+
+
+def ground(parsed: ParsedPurchase, text: str) -> ParsedPurchase:
+    """Drop a merchant the text does not name.
+
+    A small model asked about "markette 1.200 TL" answered with a real catalog merchant (a
+    shoe store) the text never mentions: the catalog check cannot catch that, since the name
+    exists. A merchant must be grounded in what the user wrote; a category may be inferred
+    ("spor ayakkabı" is Giyim), so it is left alone.
+    """
+    if parsed.merchant is not None and not named_in(parsed.merchant, text):
+        return parsed.model_copy(update={"merchant": None})
+    return parsed
 
 
 def resolve(

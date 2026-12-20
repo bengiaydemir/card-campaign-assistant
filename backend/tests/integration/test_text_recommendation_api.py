@@ -186,3 +186,19 @@ async def test_audit_records_the_outcome_but_never_the_text(
     ]
     assert "doğum" not in caplog.text
     assert "Hogwarts" not in caplog.text
+
+
+class InventingParser:
+    """Answers with a real catalog merchant the text never names."""
+
+    async def parse(self, text: str, catalog: CatalogNames) -> ParsedPurchase:
+        return ParsedPurchase(amount=Decimal(1200), merchant=MARKET, category=GROCERIES)
+
+
+async def test_merchant_the_text_does_not_name_is_not_used(app: FastAPI, api: AsyncClient) -> None:
+    app.state.parser = InventingParser()
+
+    response = await ask(api, "bakkaldan 1.200 TL")
+
+    understood = response.json()["understood"]
+    assert (understood["merchant"], understood["category"]) == (None, GROCERIES)
