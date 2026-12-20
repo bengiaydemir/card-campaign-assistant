@@ -15,6 +15,7 @@ from app.api.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
+from app.core.rate_limit import RateLimits
 from app.core.security_headers import SecurityHeadersMiddleware
 from app.db.session import create_engine, create_sessionmaker
 
@@ -45,6 +46,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.engine = create_engine(settings)
     app.state.sessionmaker = create_sessionmaker(app.state.engine)
+    app.state.rate_limits = RateLimits()
 
     app.add_middleware(
         CORSMiddleware,

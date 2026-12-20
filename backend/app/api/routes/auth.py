@@ -1,8 +1,8 @@
 """Account endpoints."""
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.api.deps import CurrentUserDep, SessionDep, SettingsDep
+from app.api.deps import CurrentUserDep, SessionDep, SettingsDep, limit_per_client
 from app.core.tokens import create_access_token
 from app.repositories.users import UsernameTakenError
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserResponse
@@ -11,7 +11,11 @@ from app.services import auth
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-@router.post("/register", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(limit_per_client(lambda limits: limits.register))],
+)
 async def register(body: RegisterRequest, session: SessionDep) -> UserResponse:
     try:
         user = await auth.register(session, body)
@@ -22,7 +26,7 @@ async def register(body: RegisterRequest, session: SessionDep) -> UserResponse:
     return UserResponse(username=user.username)
 
 
-@router.post("/login")
+@router.post("/login", dependencies=[Depends(limit_per_client(lambda limits: limits.login))])
 async def login(body: LoginRequest, session: SessionDep, settings: SettingsDep) -> TokenResponse:
     user = await auth.authenticate(session, body)
     if user is None:

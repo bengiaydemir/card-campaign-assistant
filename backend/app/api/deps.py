@@ -4,7 +4,8 @@ Resources live on ``app.state`` (created in ``create_app``) instead of module gl
 so every test can build an isolated app with its own settings and database.
 """
 
-from collections.abc import AsyncIterator
+import math
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
@@ -12,6 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
+from app.core.rate_limit import RateLimiter, RateLimits, client_key
 from app.core.tokens import InvalidTokenError, user_id_from_token
 from app.models import User
 from app.repositories.users import user_by_id
@@ -67,3 +69,41 @@ async def get_current_user(
 
 
 CurrentUserDep = Annotated[User, Depends(get_current_user)]
+
+
+# ---------------------------------------------------------------- rate limits
+# Dependencies, so the check runs before the endpoint: a refused login never reaches Argon2.
+# They are async on purpose: FastAPI runs sync dependencies in a thread pool, where two
+# requests could update the same counter at once.
+
+
+def _rate_limits(request: Request) -> RateLimits:
+    limits: RateLimits = request.app.state.rate_limits
+    return limits
+
+
+def _check(limiter: RateLimiter, key: str) -> None:
+    retry_after = limiter.hit(key)
+    if retry_after is not None:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "too many requests",
+            headers={"Retry-After": str(math.ceil(retry_after))},
+        )
+
+
+def limit_per_client(
+    pick: Callable[[RateLimits], RateLimiter],
+) -> Callable[[Request], Awaitable[None]]:
+    """A dependency counting requests per client address on the limiter ``pick`` chooses."""
+
+    async def dependency(request: Request) -> None:
+        _check(pick(_rate_limits(request)), client_key(request))
+
+    return dependency
+
+
+async def limit_recommendations_per_user(request: Request, user: CurrentUserDep) -> None:
+    # The token is checked first (FastAPI resolves get_current_user once per request and
+    # reuses it in the endpoint), so anonymous requests are refused before they count.
+    _check(_rate_limits(request).recommendations, f"user:{user.id}")

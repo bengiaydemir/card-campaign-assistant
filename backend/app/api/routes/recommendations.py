@@ -1,17 +1,21 @@
 """Which of the user's cards to pay with, and which campaigns a little more spending
 would unlock."""
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Depends, status
 from fastapi.exceptions import RequestValidationError
 
-from app.api.deps import CurrentUserDep, SessionDep
+from app.api.deps import CurrentUserDep, SessionDep, limit_recommendations_per_user
 from app.schemas.recommendation import RecommendationRequest, RecommendationResponse
 from app.services.recommendation import UnknownMerchantError, recommendations
 
 router = APIRouter(prefix="/recommendations", tags=["recommendations"])
 
 
-@router.post("", status_code=status.HTTP_200_OK)
+@router.post(
+    "",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(limit_recommendations_per_user)],
+)
 async def recommend(
     body: RecommendationRequest, user: CurrentUserDep, session: SessionDep
 ) -> RecommendationResponse:
