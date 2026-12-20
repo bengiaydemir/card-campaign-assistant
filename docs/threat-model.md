@@ -5,14 +5,16 @@ boundaries, then STRIDE per element. Each threat has a status: **Done** (impleme
 tested), **Planned** (designed for a specific stage) or **Accepted** (residual risk, with the
 reason).
 
-*Last updated: Stage 0 (repository skeleton).*
+*Last updated: Stage 1 (data model, seed data, engine, recommendation and catalog endpoints).*
 
 ## 1. System overview
 
 The user describes a purchase in free text; an LLM extracts structured intent; the
 recommendation engine matches it with active campaigns on the user's cards and ranks the
-options. A background worker collects public campaign pages from banks and uses the LLM to
-turn campaign text into structured rules.
+options. Campaigns are real ones, read by hand from the banks' pages and loaded from seed
+files. A background worker that collects campaign pages and turns their text into rules with
+the LLM is future work: its threats are kept below so the design is ready, marked
+**Future work**.
 
 ```mermaid
 flowchart LR
@@ -66,15 +68,19 @@ flowchart LR
 |---|---|---|---|
 | S | Credential stuffing / brute force on login | Rate limit per IP and account, Argon2id password hashes, generic error messages | Planned (Stage 2) |
 | S | Stolen or forged JWT | Short-lived access tokens, strong signing key from the environment, `alg` pinned, `exp`/`iat`/`aud` validated | Planned (Stage 2) |
-| T | Tampered input (mass assignment, type confusion) | Pydantic schemas with explicit fields for every request; ORM models never bound to input | Planned (Stage 1–2) |
+| T | Tampered input (mass assignment, type confusion) | Pydantic schemas with explicit fields for every request, unknown fields refused; ORM models never bound to input | Done |
+| T | A request pairs a merchant with another category to reach its campaigns | The category is read from the merchant's row, never taken from the client | Done |
 | R | User denies an action; admin actions untraceable | Structured audit log for login and admin actions | Planned (Stage 2) |
 | I | Stack traces or internals in error responses | Generic 500 body, details only in server logs | Done |
 | I | Personal data cached by browsers or proxies | `Cache-Control: no-store` on every response | Done |
 | I | Fingerprinting and API discovery | No `Server` header; Swagger/OpenAPI disabled in production | Done |
 | I | Cross-origin reads from a malicious site | Explicit CORS origins (`*`/`null` rejected at startup), no credentialed CORS, HTTPS-only origins in production | Done |
 | I | Clickjacking, MIME sniffing | `X-Frame-Options: DENY`, `CSP: frame-ancestors 'none'`, `nosniff`; HSTS in production | Done |
-| D | LLM endpoint abused to burn quota or block the service | Per-user rate limits, input length limits, request timeouts | Planned (Stage 2) |
-| E | Horizontal privilege escalation (IDOR: another user's cards) | Every query scoped to the authenticated user in the repository layer; tests for cross-user access | Planned (Stage 1–2) |
+| D | Oversized requests multiply the work per call | Bounded amount, at most 20 distinct cards, ids within PostgreSQL `int4` (refused as 422 before any query, not a driver error) | Done |
+| D | Endpoints called in a loop to block the service | Per-client rate limits | Planned (Stage 2) |
+| D | LLM endpoint abused to burn quota or block the service | Per-user rate limits, input length limits, request timeouts | Planned (Stage 3) |
+| I | Error responses reveal what the database holds | An unknown merchant is a 422 shaped like any validation error, with no detail about the database | Done |
+| E | Horizontal privilege escalation (IDOR: another user's cards) | Every query scoped to the authenticated user in the repository layer; tests for cross-user access. Until then the request names catalog cards, which hold no personal data | Planned (Stage 2) |
 | E | Running production with development defaults | Startup fails on placeholder/short passwords or non-HTTPS origins in production | Done |
 
 ### Database (TB2)
@@ -89,23 +95,37 @@ flowchart LR
 | I | Credential interception between app and database | Traffic stays on the internal Docker network; TLS to the database required when it runs on a separate host | Accepted (single host) |
 | S | Password hash replay | SCRAM-SHA-256 authentication (PostgreSQL 18 default; MD5 deprecated) | Done |
 
+### Campaign data
+
+Wrong rules mean wrong advice and real money lost, so every rule is checked twice: by the
+seed validation, with readable errors, and by the database, whatever path writes the row.
+
+| STRIDE | Threat | Control | Status |
+|---|---|---|---|
+| T | Implausible or contradictory rule (negative amount, 150 %, a reward without its type, a campaign that gives nothing, 0 or 99 installments) | CHECK constraints on `campaigns` and `campaign_tiers`; the same rules, and the ones across tier rows (steps rise and give the same kinds of benefit), in the seed validation and again in the engine's types | Done |
+| T | A campaign linked to another bank's card | Composite foreign keys including `bank_id`: no value lets the link through | Done |
+| T | A typo in a seed file silently ignored or half-loaded | Unknown keys refused; names resolved before writing; one transaction; the loader upserts on natural keys and never deletes | Done |
+| T | `javascript:` or `data:` link stored as a campaign source and shown to users (stored XSS) | `source_url` must be `https://`, in the database and the seed | Done |
+| R | A rule that cannot be checked | Every campaign keeps its source URL; the seed file records the day it was read | Done |
+| T | Stale campaigns recommended | Only campaigns running on the purchase date match; the seed must be refreshed when they expire | Accepted (no collector yet) |
+
 ### LLM integration (TB3)
 
 | STRIDE | Threat | Control | Status |
 |---|---|---|---|
-| T | Prompt injection in user text changes the model's task | User text passed as data in a fixed template; output only accepted if it validates against a strict Pydantic schema; the model cannot call tools or reach the database | Planned (Stage 2) |
-| T | Stored prompt injection in scraped campaign text | Same schema validation; extracted rules are bounded (e.g. discount ≤ 100 %, positive amounts) and flagged for review when implausible | Planned (Stage 3) |
-| I | Personal data sent to a third-party provider | Only the purchase text is sent, never identities or card lists; local model (Ollama) supported | Planned (Stage 2) |
-| D | Provider slow or down | Timeouts, retries with backoff, mock provider for tests | Planned (Stage 2) |
+| T | Prompt injection in user text changes the model's task | User text passed as data in a fixed template; output only accepted if it validates against a strict Pydantic schema; the model cannot call tools or reach the database | Planned (Stage 3) |
+| T | Stored prompt injection in scraped campaign text | Same schema validation; extracted rules are bounded (e.g. discount ≤ 100 %, positive amounts) and flagged for review when implausible | Future work |
+| I | Personal data sent to a third-party provider | Only the purchase text is sent, never identities or card lists; local model (Ollama) supported | Planned (Stage 3) |
+| D | Provider slow or down | Timeouts, retries with backoff, mock provider for tests | Planned (Stage 3) |
 
-### Campaign collection worker (TB4)
+### Campaign collection worker (TB4, future work)
 
 | STRIDE | Threat | Control | Status |
 |---|---|---|---|
-| S / I | SSRF: a scraped link points to internal services (`db`, cloud metadata) | Allowlist of bank domains; resolve and block private, loopback and link-local addresses; no redirects outside the allowlist | Planned (Stage 3) |
-| T | Malicious content exploits the parser or headless browser | Run Playwright in a separate, unprivileged container; size and time limits per page | Planned (Stage 3) |
-| R | Unclear origin of a campaign rule | Raw text, source URL and fetch time stored with every campaign | Planned (Stage 3) |
-| D | Getting blocked, or overloading bank sites | robots.txt honoured, per-domain rate limit, 2–3 banks only | Planned (Stage 3) |
+| S / I | SSRF: a scraped link points to internal services (`db`, cloud metadata) | Allowlist of bank domains; resolve and block private, loopback and link-local addresses; no redirects outside the allowlist | Future work |
+| T | Malicious content exploits the parser or headless browser | Run Playwright in a separate, unprivileged container; size and time limits per page | Future work |
+| R | Unclear origin of a campaign rule | Raw text, source URL and fetch time stored with every campaign | Future work |
+| D | Getting blocked, or overloading bank sites | robots.txt honoured, per-domain rate limit, 2–3 banks only | Future work |
 
 ### Containers and host
 
@@ -132,7 +152,7 @@ flowchart LR
 | Risk | Reason | Revisit |
 |---|---|---|
 | Medium-severity CVEs in the Python 3.12 interpreter, fixed only in newer minor versions | 3.12 is required by the project brief and receives security fixes until 2028 | When moving to a newer Python |
-| Debian packages with fixes not yet in the pinned base image | The digest is refreshed by Dependabot once the upstream image is rebuilt | Weekly (Dependabot) |
+| Debian packages fixed after the pinned base image was built | Every build installs the day's security updates, and CI rebuilds those stages without cache; Dependabot also refreshes the digest. Builds are therefore not bit-for-bit reproducible | Weekly (Dependabot) |
 | Unencrypted traffic between containers | Single host, isolated Docker network | If the database moves to another host |
 | Development placeholders in `.env.example` | Rejected at startup in production | — |
 

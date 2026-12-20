@@ -20,10 +20,14 @@ The project is built **secure by design**: see [Security](#security) and the
 | Stage | Scope | Status |
 |---|---|---|
 | 0 | Repo skeleton, Docker, CI, health checks, security baseline | ✅ |
-| 1 | Data model, seed data, recommendation engine + tests | ⏳ |
-| 2 | LLM adapter (mock + free provider), recommendation endpoint, JWT, rate limiting | |
-| 3 | Campaign collection worker, LLM extraction of rules from campaign text | |
-| 4 | Next.js frontend, campaign expiry reminders | |
+| 1 | Data model, real seed data, recommendation engine, recommendation and catalog endpoints | ✅ |
+| 2 | Users, JWT login, each user's own cards, rate limiting | ⏳ |
+| 3 | LLM adapter: free text → structured purchase (mock + one free provider) | |
+| 4 | Simple one-page frontend | |
+
+**Future work** (designed, not scheduled): a worker that collects campaign pages and extracts
+their rules with the LLM (SSRF and robots.txt controls are in the
+[threat model](docs/threat-model.md)), and reminders before campaigns expire.
 
 ## Architecture
 
@@ -125,6 +129,33 @@ interactively and never stored. Running it again re-syncs passwords and grants w
 > The Docker `db` container also publishes port 5432. To run both side by side, change
 > `DB_HOST_PORT` in `.env` (e.g. to 5433).
 
+### Using the API
+
+Until login arrives in Stage 2, the request names the cards to compare. The ids come from the
+catalog endpoints.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/v1/categories`, `/merchants`, `/cards` | What a request can refer to, sorted by name |
+| `POST /api/v1/recommendations` | The campaigns a purchase earns, best first, and the ones a little more spending would unlock |
+
+```bash
+curl -X POST http://localhost:8000/api/v1/recommendations \
+  -H 'content-type: application/json' \
+  -d '{"amount": "5000", "channel": "online", "merchant_id": 1, "card_ids": [8]}'
+```
+
+An offer can give a reward in TL (`reward` with its `payout`: discount, cashback or points),
+interest-free installments (`installments`, "peşin fiyatına 6 taksit"), or both. Money is
+sent as a string (`"300.00"`), so no client turns it into a float.
+
+**How options are ranked:** the larger reward first; on an equal reward, more installments,
+then the payout closest to cash (discount, cashback, points). Offers that only give
+installments come after every reward, the most installments first. Installments are never
+converted into TL: that would need an interest rate the app does not know. Tiered campaigns
+("3.000 TL'ye 300 TL, 5.000 TL'ye 500 TL") pay the highest step reached. A **near miss** is a
+campaign, or its next step, that is less than 25% of its minimum away.
+
 ### Tests and quality checks
 
 ```bash
@@ -201,14 +232,41 @@ it. The full analysis (data flows, trust boundaries, STRIDE, accepted risks) is 
 | Supply chain | CI: gitleaks (full history), pip-audit, Grype image scan, zizmor; read-only `GITHUB_TOKEN`, no persisted credentials | Leaked secrets, vulnerable dependencies and images, insecure workflows |
 | Code | Ruff `S` (bandit) rules, mypy strict, gitleaks in pre-commit | Common insecure patterns, type confusion, secrets before commit |
 
+### In place (Stage 1)
+
+| Area | Control | Threat it addresses |
+|---|---|---|
+| Campaign data | CHECK constraints in the database: one target, positive amounts, percent ≤ 100, a reward given in full or not at all, 2–36 installments, a campaign that gives nothing is impossible | Wrong rules leading to wrong advice, whatever path writes the row (defence in depth) |
+| Campaign data | Composite foreign keys: a campaign can only be linked to its own bank's cards | Cross-bank data mix-ups |
+| Campaign data | Seed files validated by Pydantic (unknown keys refused, rules across tier rows, names resolved) before one transaction writes them; the loader never deletes | Silent typos, half-loaded data |
+| Campaign data | `source_url` must be `https://` (database and seed) | A `javascript:` or `data:` link reaching a browser (stored XSS) |
+| Campaign data | Every campaign keeps its source URL | Untraceable rules: each one can be checked against the bank's page |
+| API input | Strict request schemas: unknown fields refused, bounded amount, ids within PostgreSQL `int4`, at most 20 distinct cards | Mass assignment, oversized work per request, driver errors surfacing as 500s |
+| API input | The merchant's category is read from the database, never from the client | A request pairing a merchant with a category it does not belong to |
+| API errors | An unknown merchant is a 422 shaped like any validation error, saying nothing about the database | Enumeration and information disclosure |
+| Containers | CI rebuilds the image's base and runtime stages without cache, so every image gets the day's Debian security updates | A cached layer silently shipping CVEs fixed since |
+
 ### Planned, by stage
 
 | Stage | Feature | Threats to design for |
 |---|---|---|
-| 1 | Data model, engine | IDOR (every query scoped to the user), integrity and bounds of campaign rules |
-| 2 | JWT login, LLM endpoint | Credential stuffing/brute force, token theft and lifetime, prompt injection, LLM cost exhaustion (rate limits), output validation, audit logging |
-| 3 | Campaign scraper | SSRF, malicious content in scraped pages (stored prompt injection), robots.txt/ToS compliance |
+| 2 | Users, JWT login, own cards | Credential stuffing/brute force, token theft and lifetime, IDOR (every card query scoped to the user), rate limiting, audit logging |
+| 3 | LLM adapter | Prompt injection, output validation against a strict schema, LLM cost exhaustion, personal data sent to the provider |
 | 4 | Frontend | XSS, token storage in the browser, CSP for the web app |
+
+### Known limitations
+
+- **Seed data expires.** The campaigns are real and were read by hand from the banks' pages;
+  most end on 31 December 2026 and must then be replaced. There is no collector yet (see
+  future work).
+- **"+N taksit" offers are not stored.** Their total depends on the merchant's usual number of
+  installments, which the app does not know. Only "peşin fiyatına N taksit" offers are.
+- **A cumulative minimum ("toplamda") is checked against one purchase.** The app does not know
+  earlier purchases yet, so it never promises a reward that depends on them.
+- **Ambiguous terms are stored at their best.** "2 veya 3 taksit" is stored as 3, "8 aya varan
+  taksit" as 8; the source link lets the user check.
+- **Left out on purpose:** app-only extras ("+50 TL with BonusFlaş"), "first purchase only" and
+  "once per day" rules. Every offer links to its full terms.
 
 ### Known workarounds
 
