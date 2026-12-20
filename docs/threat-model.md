@@ -153,7 +153,7 @@ seed validation, with readable errors, and by the database, whatever path writes
 | I | Personal data sent to a third-party provider | The model runs locally (Ollama); only the text and catalog names reach the parser, never the user, wallet or account (tested) | Done |
 | I | Purchase texts (which may hold personal details) kept in logs | The audit record says only the outcome; the text is never logged (tested) | Done |
 | I | Provider errors or internals in responses | A failing model is a 503 with a fixed message; the cause goes to the server log only | Done |
-| D | Provider slow or down | Timeout (60 s by default) and a cap on answer tokens; failures are a 503; the rule-based mock needs nothing running and is the default; no retries, so a stuck model does not pile up work | Done |
+| D | Provider slow or down | Timeout (60 s by default) and a cap on answer tokens; failures are a 503; the rule-based mock needs nothing running and is the default; no retries, so a stuck model does not pile up work; the request's transaction ends before the model is called, so waiting texts hold no database connection and cannot use up the pool (tested) | Done |
 | S / T | The provider URL pointed at another service (SSRF) or a redirect followed elsewhere | URL only from configuration, `http(s)` only; redirects never followed | Done |
 | E | A compromised or runaway model container | Optional `llm` profile; image pinned by digest (a release at least a week old); no published port; `cap_drop: ALL`, `no-new-privileges`, PID and memory limits | Done |
 

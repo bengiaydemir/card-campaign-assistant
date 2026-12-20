@@ -314,7 +314,7 @@ they all share one limit.
 | Output | Names matched exactly against the catalog in code (the enum is not trusted as a guarantee); a merchant must be named in the user's text; a missing amount or target is a 422, never a guess | A model inventing a merchant or a value: wrong advice that looks right |
 | Transparency | The response says how the text was read (`understood`) | A misreading, or an injection that changed the answer, going unnoticed |
 | Privacy | Only the text and catalog names reach the parser, never the user, wallet or account (tested); the model runs locally; the text is never logged (tested) | Personal data leaking to a provider or into logs |
-| Availability | Text limited to 500 characters; 10 requests a minute per user, checked before the model runs; timeout and output-token cap; a failing model is a 503 with a fixed message, the cause only in the server log; the core endpoints never depend on the model | CPU exhaustion, a slow or broken model taking the service down, error details leaking |
+| Availability | Text limited to 500 characters; 10 requests a minute per user, checked before the model runs; timeout and output-token cap; a failing model is a 503 with a fixed message, the cause only in the server log; no database connection is held while the model runs (tested); the core endpoints never depend on the model | CPU exhaustion, a slow or broken model taking the service down (also by using up the connection pool), error details leaking |
 | Configuration | Provider URL from configuration only, `http(s)` only, no redirects followed; Ollama image pinned by digest, no published port, same container hardening plus a memory limit | SSRF; a compromised or runaway model container |
 
 ### In place (Stage 4)

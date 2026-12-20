@@ -36,6 +36,12 @@ async def recommend_from_text(
     """Raises ParserError when the parser fails, NotUnderstoodError when the text lacks
     something a recommendation needs."""
     catalog = await load_catalog(session)
+    # End the read-only transaction before the slow call: the connection goes back to the
+    # pool while the model thinks (seconds on a CPU). Held instead, a few concurrent texts
+    # would use up the pool and stall every endpoint, and a long answer would outlast the
+    # app role's idle_in_transaction_session_timeout. Commit, not rollback: with
+    # expire_on_commit=False the loaded user stays readable; a rollback would expire it.
+    await session.commit()
     # Only the text and the catalog's names go to the parser: no user, no cards.
     parsed = ground(await parser.parse(request.text, catalog.names()), request.text)
     purchases = resolve(parsed, catalog, request.on)

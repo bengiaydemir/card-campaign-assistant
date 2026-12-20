@@ -152,6 +152,33 @@ async def test_only_the_text_and_catalog_names_reach_the_parser(
     assert set(catalog.model_dump()) == {"categories", "merchants"}
 
 
+class TransactionProbe:
+    """Records whether the request's session still had a transaction open while the
+    parser ran: an open one holds a pooled connection for the whole model call."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+        self.open_during_parse: list[bool] = []
+
+    async def parse(self, text: str, catalog: CatalogNames) -> ParsedPurchase:
+        self.open_during_parse.append(self.session.in_transaction())
+        return ParsedPurchase(amount=Decimal(1200), merchant=MARKET)
+
+
+async def test_no_transaction_is_held_while_the_parser_runs(
+    app: FastAPI, api: AsyncClient, session: AsyncSession
+) -> None:
+    probe = TransactionProbe(session)
+    app.state.parser = probe
+
+    response = await ask(api, f"{MARKET}'ten 1.200 TL")
+
+    assert response.status_code == 200
+    # The catalog was read (and the user loaded) before, and the result queried after.
+    assert probe.open_during_parse == [False]
+    assert response.json()["results"][0]["offers"]
+
+
 async def test_text_needs_a_signed_in_user(api: AsyncClient) -> None:
     del api.headers["Authorization"]
 
