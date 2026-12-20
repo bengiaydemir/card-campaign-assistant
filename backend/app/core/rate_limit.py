@@ -99,3 +99,6 @@ class RateLimits:
     register: RateLimiter = field(default_factory=lambda: RateLimiter(5, 3600))
     # Per signed-in user: each request runs several queries and the engine.
     recommendations: RateLimiter = field(default_factory=lambda: RateLimiter(60, 60))
+    # Per signed-in user, tighter: each request asks the model (seconds of CPU on a local
+    # one, money on a hosted one).
+    text: RateLimiter = field(default_factory=lambda: RateLimiter(10, 60))

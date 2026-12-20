@@ -16,6 +16,7 @@ from app.core.audit import audit
 from app.core.config import Settings
 from app.core.rate_limit import RateLimiter, RateLimits, client_key
 from app.core.tokens import InvalidTokenError, user_id_from_token
+from app.llm.types import PurchaseParser
 from app.models import User
 from app.repositories.users import user_by_id
 
@@ -108,8 +109,23 @@ def limit_per_client(
     return dependency
 
 
-async def limit_recommendations_per_user(request: Request, user: CurrentUserDep) -> None:
-    # The token is checked first (FastAPI resolves get_current_user once per request and
-    # reuses it in the endpoint), so anonymous requests are refused before they count.
-    limiter = _rate_limits(request).recommendations
-    _check(request, "recommendations", limiter, f"user:{user.id}", user_id=user.id)
+def limit_per_user(
+    name: Literal["recommendations", "text"],
+) -> Callable[[Request, User], Awaitable[None]]:
+    """A dependency counting requests per signed-in user on the limiter called ``name``."""
+
+    async def dependency(request: Request, user: CurrentUserDep) -> None:
+        # The token is checked first (FastAPI resolves get_current_user once per request and
+        # reuses it in the endpoint), so anonymous requests are refused before they count.
+        limiter: RateLimiter = getattr(_rate_limits(request), name)
+        _check(request, name, limiter, f"user:{user.id}", user_id=user.id)
+
+    return dependency
+
+
+def get_parser(request: Request) -> PurchaseParser:
+    parser: PurchaseParser = request.app.state.parser
+    return parser
+
+
+ParserDep = Annotated[PurchaseParser, Depends(get_parser)]

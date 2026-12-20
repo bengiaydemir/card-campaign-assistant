@@ -8,7 +8,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.engine.enums import Payout
 
@@ -81,3 +81,37 @@ class RecommendationResponse(BaseModel):
     # Best first.
     offers: list[CampaignOffer]
     near_misses: list[NearMissOffer]
+
+
+# ---------------------------------------------------------------- free text
+
+
+class TextRecommendationRequest(BaseModel):
+    """A purchase described in words ("Migros'tan 1.200 TL'lik alışveriş")."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Short on purpose: a purchase fits in a sentence, and every character goes to the model
+    # (cost, latency, and room for injected instructions).
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=500)]
+    on: date | None = None
+
+
+class Understood(BaseModel):
+    """What the text was read as, so the user can see a misreading and rephrase."""
+
+    amount: Decimal
+    # Null when the text named no channel: both were compared.
+    channel: Literal["online", "in_store"] | None
+    merchant: str | None
+    category: str | None
+
+
+class ChannelRecommendation(RecommendationResponse):
+    channel: Literal["online", "in_store"]
+
+
+class TextRecommendationResponse(BaseModel):
+    understood: Understood
+    # One entry per channel compared: the one the text named, or both.
+    results: list[ChannelRecommendation]
