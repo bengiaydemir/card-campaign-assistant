@@ -1,6 +1,6 @@
 """Request and response bodies of the account endpoints."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import (
     BaseModel,
@@ -35,6 +35,23 @@ class RegisterRequest(BaseModel):
 
     username: Username
     password: Password
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: Username
+    # No minimum: an account made under an older, shorter rule must still be able to log in.
+    # The maximum still bounds the hashing work one request can ask for.
+    password: Annotated[SecretStr, Field(min_length=1, max_length=128)]
+
+
+class TokenResponse(BaseModel):
+    """RFC 6749 section 5.1 field names, so OAuth2-aware clients understand it."""
+
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"  # noqa: S105 - the scheme name, not a secret
+    expires_in: int  # seconds
 
 
 class UserResponse(BaseModel):

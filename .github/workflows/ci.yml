@@ -86,6 +86,7 @@ jobs:
       DB_MIGRATOR_PASSWORD: ci-password-migrator
       DB_ADMIN_USER: postgres
       DB_ADMIN_PASSWORD: ci-password
+      JWT_SECRET: ci-jwt-secret-for-throwaway-test-tokens
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

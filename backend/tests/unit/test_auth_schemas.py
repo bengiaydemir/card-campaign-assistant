@@ -3,7 +3,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from app.schemas.auth import RegisterRequest
+from app.schemas.auth import LoginRequest, RegisterRequest
 
 PASSPHRASE = "correct horse battery"
 
@@ -77,3 +77,16 @@ def test_password_never_appears_in_repr() -> None:
 def test_unknown_field_is_rejected() -> None:
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
         register(is_admin=True)
+
+
+def test_login_accepts_a_password_shorter_than_todays_rule() -> None:
+    # An account made under an older, shorter rule must still be able to log in.
+    request = LoginRequest.model_validate({"username": "Ayse_1", "password": "short"})
+
+    assert request.username == "ayse_1"
+
+
+@pytest.mark.parametrize("password", ["", "x" * 129])
+def test_login_refuses_an_empty_or_oversized_password(password: str) -> None:
+    with pytest.raises(ValidationError, match="password"):
+        LoginRequest.model_validate({"username": "ayse_1", "password": password})

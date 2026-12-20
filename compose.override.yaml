@@ -50,6 +50,7 @@ services:
     environment:
       ENVIRONMENT: test
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is not set - copy .env.example to .env}
       DB_HOST: db
       DB_PORT: 5432
       DB_NAME: ${DB_NAME:-campaigns}

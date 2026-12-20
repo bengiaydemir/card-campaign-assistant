@@ -15,9 +15,9 @@ or admin password, so an SQL injection cannot change the schema or escape the da
 """
 
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -30,8 +30,11 @@ KNOWN_WEAK_PASSWORDS = frozenset(
         "change-me-admin-local-only",
         "ci-password",
         "postgres",
+        "change-me-jwt-local-only-at-least-32-bytes",
     }
 )
+# RFC 7518 section 3.2: an HS256 key must be at least as long as the hash output (256 bits).
+MIN_JWT_SECRET_BYTES = 32
 
 
 class MissingCredentialsError(RuntimeError):
@@ -66,6 +69,15 @@ class Settings(BaseSettings):
     db_migrator_password: SecretStr | None = None
     db_admin_user: str = "postgres"
     db_admin_password: SecretStr | None = None
+
+    # --- Access tokens
+    # Signs and verifies the JWTs (HS256): whoever knows it can mint a token for any user.
+    # Only the API receives it (create_app refuses to start without it); the worker and the
+    # database jobs never see it. 32 characters are at least 32 bytes.
+    jwt_secret: Annotated[SecretStr, Field(min_length=MIN_JWT_SECRET_BYTES)] | None = None
+    # Short-lived on purpose: there is no refresh token and no server-side revocation, so a
+    # stolen token is only useful until it expires.
+    access_token_minutes: int = Field(default=15, ge=1, le=60)
 
     # JSON list, e.g. CORS_ORIGINS='["http://localhost:3000"]'. Empty = no cross-origin access.
     cors_origins: list[str] = []
@@ -107,6 +119,8 @@ class Settings(BaseSettings):
                     f"{name} must be a unique secret of at least "
                     f"{MIN_PRODUCTION_PASSWORD_LENGTH} characters in production"
                 )
+        if self.jwt_secret and self.jwt_secret.get_secret_value() in KNOWN_WEAK_PASSWORDS:
+            raise ValueError("JWT_SECRET must not be the .env.example placeholder in production")
         if any(not origin.startswith("https://") for origin in self.cors_origins):
             raise ValueError("CORS origins must use https:// in production")
         return self
@@ -137,6 +151,12 @@ class Settings(BaseSettings):
         if self.db_migrator_password is None:
             raise MissingCredentialsError("DB_MIGRATOR_PASSWORD is required to run migrations")
         return self._url(self.db_migrator_user, self.db_migrator_password, database or self.db_name)
+
+    def jwt_signing_key(self) -> str:
+        """The key access tokens are signed and verified with."""
+        if self.jwt_secret is None:
+            raise MissingCredentialsError("JWT_SECRET is required to run the API")
+        return self.jwt_secret.get_secret_value()
 
     @property
     def is_production(self) -> bool:

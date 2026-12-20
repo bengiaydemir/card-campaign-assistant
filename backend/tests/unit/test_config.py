@@ -7,6 +7,7 @@ from pydantic import SecretStr, ValidationError
 from app.core.config import MissingCredentialsError, Settings
 
 STRONG = "a-long-unique-production-secret"
+JWT_SECRET = "k" * 32  # obviously fake, so secret scanners do not flag it
 
 
 @pytest.fixture(autouse=True)
@@ -14,18 +15,42 @@ def isolated_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     # These tests define every value themselves: nothing may leak in from the developer's
     # .env, the container environment or CI.
     for name in list(os.environ):
-        if name.startswith(("DB_", "CORS_", "ENVIRONMENT")):
+        if name.startswith(("DB_", "CORS_", "ENVIRONMENT", "JWT_", "ACCESS_TOKEN_")):
             monkeypatch.delenv(name)
 
 
 def make_settings(**values: Any) -> Settings:
     values.setdefault("db_app_password", SecretStr("x"))
+    values.setdefault("jwt_secret", SecretStr(JWT_SECRET))
     return Settings(_env_file=None, **values)
 
 
 def test_app_password_is_required() -> None:
     with pytest.raises(ValidationError, match="db_app_password"):
         Settings(_env_file=None)
+
+
+def test_jwt_key_is_required_only_where_it_is_used() -> None:
+    # The worker and the database jobs start without it; asking for the key then fails.
+    settings = Settings(_env_file=None, db_app_password=SecretStr("x"))
+
+    with pytest.raises(MissingCredentialsError, match="JWT_SECRET"):
+        settings.jwt_signing_key()
+
+
+def test_jwt_secret_must_fill_an_hs256_key() -> None:
+    # Shorter than the 256-bit hash output: refused in every environment, not only production.
+    with pytest.raises(ValidationError, match="jwt_secret"):
+        make_settings(jwt_secret=SecretStr("x" * 31))
+
+
+def test_production_rejects_the_placeholder_jwt_secret() -> None:
+    with pytest.raises(ValidationError, match="JWT_SECRET"):
+        make_settings(
+            environment="production",
+            db_app_password=SecretStr(STRONG),
+            jwt_secret=SecretStr("change-me-jwt-local-only-at-least-32-bytes"),
+        )
 
 
 def test_database_url_escapes_special_characters() -> None:
@@ -64,7 +89,9 @@ def test_passwords_are_hidden_in_repr() -> None:
         db_admin_password=SecretStr("admin-secret"),
     )
 
-    assert "secret" not in repr(settings)
+    # Field names like "jwt_secret" aside, no value may show.
+    for value in ("app-secret", "migrator-secret", "admin-secret", JWT_SECRET):
+        assert value not in repr(settings)
 
 
 def test_test_database_is_separate() -> None:

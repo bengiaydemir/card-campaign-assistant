@@ -1,7 +1,8 @@
+import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from app.core.config import Settings
+from app.core.config import MissingCredentialsError, Settings
 from app.main import create_app
 
 
@@ -50,3 +51,10 @@ async def test_cors_never_allows_credentials(test_settings: Settings) -> None:
     assert preflight.headers.get("access-control-allow-origin") == allowed
     assert "access-control-allow-credentials" not in preflight.headers
     await app.state.engine.dispose()
+
+
+def test_app_refuses_to_start_without_a_jwt_key(test_settings: Settings) -> None:
+    settings = test_settings.model_copy(update={"jwt_secret": None})
+
+    with pytest.raises(MissingCredentialsError, match="JWT_SECRET"):
+        create_app(settings)

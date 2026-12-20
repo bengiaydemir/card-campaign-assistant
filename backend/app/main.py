@@ -28,6 +28,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    # Fail at startup, not at the first login, when the token key is missing.
+    settings.jwt_signing_key()
     configure_logging(settings.log_level)
 
     app = FastAPI(

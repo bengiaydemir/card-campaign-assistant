@@ -19,7 +19,14 @@ def test_settings() -> Settings:
     except ValidationError:
         # Fresh clone without a .env: unit tests must still run; only DB tests need a password.
         base = Settings(db_app_password=SecretStr("postgres"))
-    return base.model_copy(update={"environment": "test", "db_name": base.test_db_name})
+    return base.model_copy(
+        update={
+            "environment": "test",
+            "db_name": base.test_db_name,
+            # Tokens minted in tests never need the real key.
+            "jwt_secret": SecretStr("test-jwt-secret-of-at-least-32-bytes"),
+        }
+    )
 
 
 @pytest.fixture

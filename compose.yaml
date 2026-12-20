@@ -108,6 +108,10 @@ services:
 
   api:
     <<: *backend
+    environment:
+      <<: *backend-env
+      # Only the API signs and checks login tokens: no other container gets this secret.
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is not set - copy .env.example to .env}
     ports:
       # Bound to loopback only: Docker publishes on 0.0.0.0 by default, which would expose
       # the API to the whole network. In production a TLS-terminating reverse proxy sits in front.

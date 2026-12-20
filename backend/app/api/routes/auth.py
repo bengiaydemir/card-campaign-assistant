@@ -2,9 +2,10 @@
 
 from fastapi import APIRouter, HTTPException, status
 
-from app.api.deps import SessionDep
+from app.api.deps import CurrentUserDep, SessionDep, SettingsDep
+from app.core.tokens import create_access_token
 from app.repositories.users import UsernameTakenError
-from app.schemas.auth import RegisterRequest, UserResponse
+from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserResponse
 from app.services import auth
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -18,4 +19,26 @@ async def register(body: RegisterRequest, session: SessionDep) -> UserResponse:
         # This tells anyone whether a name exists. Unavoidable without an email address to
         # confirm through; registration is rate limited instead (see the threat model).
         raise HTTPException(status.HTTP_409_CONFLICT, "username is taken") from None
+    return UserResponse(username=user.username)
+
+
+@router.post("/login")
+async def login(body: LoginRequest, session: SessionDep, settings: SettingsDep) -> TokenResponse:
+    user = await auth.authenticate(session, body)
+    if user is None:
+        # One message for an unknown username and a wrong password.
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "invalid username or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return TokenResponse(
+        access_token=create_access_token(user.id, settings),
+        expires_in=settings.access_token_minutes * 60,
+    )
+
+
+@router.get("/me")
+async def me(user: CurrentUserDep) -> UserResponse:
+    """The account the access token belongs to."""
     return UserResponse(username=user.username)
