@@ -144,6 +144,7 @@ The catalog is public; everything else needs the access token from login (valid 
 |---|---|
 | `GET /api/v1/categories`, `/merchants`, `/cards` | What a request can refer to, sorted by name |
 | `POST /api/v1/auth/register`, `/auth/login` | A new account; an access token |
+| `GET /api/v1/auth/me` | The account the token belongs to |
 | `GET /api/v1/me/cards`, `PUT` / `DELETE /api/v1/me/cards/{card_id}` | Your wallet (at most 20 cards) |
 | `POST /api/v1/recommendations` | The campaigns a purchase earns with your cards, best first, and the ones a little more spending would unlock |
 | `POST /api/v1/recommendations/text` | The same, with the purchase in words; says how the text was read |
@@ -323,7 +324,7 @@ they all share one limit.
 |---|---|---|
 | XSS | Data from the API is written with `textContent` only: no `innerHTML`, `eval` or inline code; CI fails if any appears | Stored or reflected XSS through campaign titles, usernames or error messages |
 | XSS | CSP `default-src 'none'`, scripts and styles from the page's own origin only, `connect-src` limited to the API's origin, `base-uri 'none'`, `form-action 'none'` | An injected script running, loading code or sending data elsewhere |
-| Tokens | The access token lives in a JavaScript variable only: never in `localStorage`, `sessionStorage` or a cookie (tested); a reload signs the user out; a 401 drops it | A token read from storage by injected script or a shared computer; CSRF (no cookie is ever sent) |
+| Tokens | The access token lives in a JavaScript variable only: never in `localStorage`, `sessionStorage` or a cookie (checked in a browser by hand; not in CI); a reload signs the user out; a 401, or a sign-in that fails halfway, drops it | A token read from storage by injected script or a shared computer; CSRF (no cookie is ever sent) |
 | Links | A terms link is made only for an `https:` URL, opened with `rel="noopener noreferrer"` | `javascript:` links (on top of the database check); the bank's page controlling ours through `window.opener`; leaking the page address |
 | Money | Amounts shown from the decimal strings the API sends, never through floats | Rounding errors in the advice shown |
 | HTTP | `frame-ancestors 'none'` and `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, `Cross-Origin-Opener-Policy`, `Permissions-Policy`, `no-store`; GET and HEAD only; `Server` without a version (checked in CI) | Clickjacking, MIME sniffing, fingerprinting, cached personal data |

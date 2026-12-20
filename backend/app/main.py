@@ -58,7 +58,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # No cookies or HTTP auth cross-origin: the JWT travels in the Authorization header,
         # which needs only allow_headers. Least privilege; revisit if auth moves to cookies.
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        # Only the methods some endpoint uses.
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
     )
     # Added last so it is the outermost user middleware: headers are set on every response,

@@ -107,7 +107,7 @@ directly with the bearer token.
 |---|---|---|---|
 | T / I | XSS: a campaign title, username or error message rendered as HTML runs script and steals the token | Data written with `textContent` only; no `innerHTML`, `eval` or inline code, enforced by a grep in CI; CSP `default-src 'none'` with scripts from the page's own origin only | Done |
 | I | Injected script sends data elsewhere | CSP `connect-src` limited to the page and the API's origins; no images or frames from elsewhere | Done |
-| I | A token stolen from browser storage, or left behind on a shared computer | Token kept in a variable only, never in storage or cookies (tested in a browser); gone on reload or sign-out; 15-minute lifetime | Done |
+| I | A token stolen from browser storage, or left behind on a shared computer | Token kept in a variable only, never in storage or cookies (checked in a browser by hand, not in CI); gone on reload or sign-out; 15-minute lifetime | Done |
 | S | CSRF: another site makes the browser act as the user | No cookie is ever sent (`credentials: "omit"`; CORS without credentials): a request without the bearer token is anonymous | Done |
 | T | Clickjacking: the page framed by another site | `frame-ancestors 'none'`, `X-Frame-Options: DENY` | Done |
 | T | A stored link runs script, or the opened bank page controls ours | Links only for `https:` URLs (on top of the database check), `rel="noopener noreferrer"` | Done |

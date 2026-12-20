@@ -52,13 +52,19 @@ async function api(path, options = {}) {
     if (!state.token) throw new ApiError("Lütfen giriş yapın.", true);
     headers.Authorization = `Bearer ${state.token}`;
   }
-  const response = await fetch(`${state.apiOrigin}/api/v1${path}`, {
-    method: options.method || "GET",
-    headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    // No cookies or other credentials: the API is authenticated by the bearer token only.
-    credentials: "omit",
-  });
+  let response;
+  try {
+    response = await fetch(`${state.apiOrigin}/api/v1${path}`, {
+      method: options.method || "GET",
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      // No cookies or other credentials: the API is authenticated by the bearer token only.
+      credentials: "omit",
+    });
+  } catch {
+    // The browser's own message ("Failed to fetch") says nothing useful to the user.
+    throw new ApiError("Sunucuya ulaşılamadı. Bağlantınızı kontrol edip tekrar deneyin.");
+  }
   if (response.status === 204) return null;
   const body = await response.json().catch(() => null);
   if (response.status === 401 && options.auth) {
@@ -102,10 +108,16 @@ function showSignedIn(signedIn) {
 async function signIn(username, password) {
   const body = await api("/auth/login", { method: "POST", body: { username, password } });
   state.token = body.access_token;
-  // The API stores names in lower case; ask it rather than guessing.
-  state.username = (await api("/auth/me", { auth: true })).username;
-  // Fill the wallet first, so it never shows up half-built.
-  await loadWallet();
+  try {
+    // The API stores names in lower case; ask it rather than guessing.
+    state.username = (await api("/auth/me", { auth: true })).username;
+    // Fill the wallet first, so it never shows up half-built.
+    await loadWallet();
+  } catch (error) {
+    // Never half signed in: a token kept while the page shows the login form.
+    signOut();
+    throw error;
+  }
   showSignedIn(true);
 }
 
