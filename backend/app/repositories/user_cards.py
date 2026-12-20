@@ -53,7 +53,11 @@ async def add_card(session: AsyncSession, user_id: int, card_id: int) -> None:
     await session.flush()
 
 
-async def remove_card(session: AsyncSession, user_id: int, card_id: int) -> None:
-    await session.execute(
-        delete(UserCard).where(UserCard.user_id == user_id, UserCard.card_id == card_id)
+async def remove_card(session: AsyncSession, user_id: int, card_id: int) -> bool:
+    """Whether a row was deleted."""
+    result = await session.execute(
+        delete(UserCard)
+        .where(UserCard.user_id == user_id, UserCard.card_id == card_id)
+        .returning(UserCard.card_id)
     )
+    return result.first() is not None

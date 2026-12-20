@@ -6,12 +6,13 @@ so every test can build an isolated app with its own settings and database.
 
 import math
 from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.audit import audit
 from app.core.config import Settings
 from app.core.rate_limit import RateLimiter, RateLimits, client_key
 from app.core.tokens import InvalidTokenError, user_id_from_token
@@ -82,9 +83,12 @@ def _rate_limits(request: Request) -> RateLimits:
     return limits
 
 
-def _check(limiter: RateLimiter, key: str) -> None:
+def _check(
+    request: Request, name: str, limiter: RateLimiter, key: str, user_id: int | None = None
+) -> None:
     retry_after = limiter.hit(key)
     if retry_after is not None:
+        audit("rate_limited", "refused", request, user_id=user_id, limit=name)
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
             "too many requests",
@@ -93,12 +97,13 @@ def _check(limiter: RateLimiter, key: str) -> None:
 
 
 def limit_per_client(
-    pick: Callable[[RateLimits], RateLimiter],
+    name: Literal["login", "register"],
 ) -> Callable[[Request], Awaitable[None]]:
-    """A dependency counting requests per client address on the limiter ``pick`` chooses."""
+    """A dependency counting requests per client address on the limiter called ``name``."""
 
     async def dependency(request: Request) -> None:
-        _check(pick(_rate_limits(request)), client_key(request))
+        limiter: RateLimiter = getattr(_rate_limits(request), name)
+        _check(request, name, limiter, client_key(request))
 
     return dependency
 
@@ -106,4 +111,5 @@ def limit_per_client(
 async def limit_recommendations_per_user(request: Request, user: CurrentUserDep) -> None:
     # The token is checked first (FastAPI resolves get_current_user once per request and
     # reuses it in the endpoint), so anonymous requests are refused before they count.
-    _check(_rate_limits(request).recommendations, f"user:{user.id}")
+    limiter = _rate_limits(request).recommendations
+    _check(request, "recommendations", limiter, f"user:{user.id}", user_id=user.id)

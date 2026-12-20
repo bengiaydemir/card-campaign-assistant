@@ -269,6 +269,7 @@ it. The full analysis (data flows, trust boundaries, STRIDE, accepted risks) is 
 | Own cards | At most 20 cards per wallet, the user's row locked while adding | Oversized work per recommendation; a race past the limit |
 | Rate limits | Login 10/min and registration 5/h per client address, recommendations 60/min per user; 429 with `Retry-After`; checked before any password hashing | Online password guessing, mass sign-ups, CPU and memory exhaustion through Argon2 |
 | Rate limits | IPv6 clients counted per /64; the counter table is bounded (expired keys swept, new keys refused past 100,000) | Rotating addresses to dodge the limit; memory exhaustion of the limiter itself |
+| Audit log | One JSON line per registration, login (with the real failure reason, which the client never sees), rate-limit refusal and wallet change, on the `app.audit` logger to stdout; never passwords, tokens or hashes; every value JSON-escaped | Untraceable account takeover or credential stuffing; log injection forging records; an SQL injection erasing its traces (the log is not in the database) |
 
 **Behind a reverse proxy:** the rate limits key on `request.client`, which uvicorn takes from
 `X-Forwarded-For` only when the request comes from a trusted proxy. Set uvicorn's
@@ -304,8 +305,10 @@ they all share one limit.
   each counts on its own, and a restart resets them. A shared store (Redis) would fix that.
 - **No login lockout per account.** Limits are per address only: a per-account limit would let
   anyone lock a victim out, and with 15+ character passwords online guessing gets nowhere.
-- **No audit log yet.** Logins and wallet changes are not recorded for later review (future
-  work).
+- **Audit log retention is up to the deployment.** Audit records hold client addresses and
+  usernames (personal data under KVKK/GDPR): the log system they are shipped to must keep
+  them only for a limited time. Rejected access tokens are not recorded (too noisy to be
+  useful at this size).
 - **Left out on purpose:** app-only extras ("+50 TL with BonusFlaş"), "first purchase only" and
   "once per day" rules. Every offer links to its full terms.
 

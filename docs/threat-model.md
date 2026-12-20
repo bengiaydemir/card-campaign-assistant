@@ -76,7 +76,10 @@ flowchart LR
 | S | Token of a deleted account | The user is loaded from the database on every request; a missing user gets the same 401 | Done |
 | T | Tampered input (mass assignment, type confusion) | Pydantic schemas with explicit fields for every request, unknown fields refused; ORM models never bound to input | Done |
 | T | A request pairs a merchant with another category to reach its campaigns | The category is read from the merchant's row, never taken from the client | Done |
-| R | User denies an action; logins and wallet changes untraceable | Structured audit log for logins and wallet changes | Future work |
+| R | User denies an action; logins and wallet changes untraceable | Audit log on `app.audit`: one JSON line per registration, login (with the real failure reason), rate-limit refusal and wallet change, with user, client address and UTC time; never passwords, tokens or hashes (tested) | Done |
+| T | Log injection: a value forges or hides audit records | Each record is one `json.dumps` line with `ensure_ascii`: newlines, control characters and Unicode line separators are escaped (tested); usernames are `[a-z0-9_]` besides | Done |
+| T / R | An attacker with database access erases the audit trail | Audit records go to stdout and the log system, never to the database the app role can write | Done |
+| I | Audit records hold personal data (client addresses, usernames) | Only what an investigation needs; retention is limited by the log system they are shipped to | Accepted (deployment) |
 | I | Stack traces or internals in error responses | Generic 500 body, details only in server logs | Done |
 | I | Personal data cached by browsers or proxies | `Cache-Control: no-store` on every response | Done |
 | I | Fingerprinting and API discovery | No `Server` header; Swagger/OpenAPI disabled in production | Done |
