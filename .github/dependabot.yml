@@ -28,6 +28,13 @@ updates:
       - dependency-name: python
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
+  - package-ecosystem: docker
+    directory: /frontend
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
   - package-ecosystem: docker-compose
     directory: /
     schedule:

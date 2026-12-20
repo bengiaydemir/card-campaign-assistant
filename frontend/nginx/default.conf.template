@@ -1,0 +1,36 @@
+# Rendered at start by the image's entrypoint: ${API_ORIGIN} is filled in from the
+# environment (only defined variables are replaced, so nginx's own $uri stays as it is).
+server {
+    listen 8080;
+    server_name _;
+    server_tokens off;
+    root /usr/share/nginx/html;
+    charset utf-8;
+
+    # The page only reads: any other method is refused.
+    if ($request_method !~ ^(GET|HEAD)$) {
+        return 405;
+    }
+
+    # Strict CSP: scripts and styles only from this origin (no inline code, no eval), network
+    # requests only to this origin (config.json) and the API, no forms posting anywhere, no
+    # framing. An injected <script> or event handler does not run, and could not send data
+    # elsewhere if it did.
+    add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' ${API_ORIGIN}; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Cross-Origin-Opener-Policy "same-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
+    add_header Cache-Control "no-store" always;
+
+    # Where the API is, for the script: it cannot be written into the page (no inline code).
+    location = /config.json {
+        default_type application/json;
+        return 200 '{"apiOrigin": "${API_ORIGIN}"}';
+    }
+
+    location / {
+        try_files $uri $uri/index.html =404;
+    }
+}

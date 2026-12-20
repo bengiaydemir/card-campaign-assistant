@@ -26,6 +26,11 @@ services:
   migrate:
     <<: *backend-dev
 
+  web:
+    # Edits to the page show up on reload, without rebuilding the image.
+    volumes:
+      - ./frontend/public:/usr/share/nginx/html:ro
+
   api:
     <<: *backend-dev
     command: ["uvicorn", "--factory", "app.main:create_app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--no-server-header"]

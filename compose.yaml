@@ -145,6 +145,34 @@ services:
       retries: 3
     restart: unless-stopped
 
+  # The one-page frontend: static files and its own strict CSP, served by unprivileged nginx.
+  # The browser talks to the api directly (CORS_ORIGINS must list this origin).
+  web:
+    <<: *hardening
+    build:
+      context: ./frontend
+    image: card-campaign-assistant-web:latest
+    cap_drop:
+      - ALL
+    # Immutable: only the rendered config (from the template) and nginx's temp files are
+    # written, both in memory and non-executable.
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+      - /etc/nginx/conf.d:rw,noexec,nosuid,size=1m,uid=101,gid=101,mode=0755
+    environment:
+      # The only address the page may call (CSP connect-src), as the browser sees it.
+      API_ORIGIN: ${API_ORIGIN:-http://localhost:8000}
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 15s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+    restart: unless-stopped
+
   # Optional local model for free-text purchases, started only with its profile:
   #   docker compose --profile llm up -d
   #   docker compose exec ollama ollama pull gemma3:4b      (once; a few GB)
