@@ -31,10 +31,12 @@ class Purchase:
 
 @dataclass(frozen=True, slots=True)
 class Tier:
-    """A higher step of a tiered campaign: spending min_spend earns reward_value."""
+    """A higher step of a tiered campaign: spending min_spend earns reward_value,
+    installments, or both: the same kinds as its campaign."""
 
     min_spend: Decimal
-    reward_value: Decimal
+    reward_value: Decimal | None
+    installments: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,9 +49,10 @@ class CampaignRule:
     # Exactly one target, as in the database.
     merchant_id: int | None
     category_id: int | None
-    reward_calc: RewardCalc
-    payout: Payout
-    reward_value: Decimal
+    # All three None for a campaign that only gives installments.
+    reward_calc: RewardCalc | None
+    payout: Payout | None
+    reward_value: Decimal | None
     min_spend: Decimal | None
     min_spend_per_transaction: bool | None
     max_reward: Decimal | None
@@ -59,14 +62,28 @@ class CampaignRule:
     requires_enrollment: bool
     source_url: str
     card_ids: frozenset[int]
-    # The steps above the first one (min_spend, reward_value), lowest first.
+    # The steps above the first one (min_spend, reward_value, installments), lowest first.
     tiers: tuple[Tier, ...] = ()
+    # Total installments at the cash price ("peşin 6 taksit"); None for none.
+    installments: int | None = None
 
     def __post_init__(self) -> None:
-        # The reward walks up the steps and stops at the last one reached: an order the seed
-        # validation already guarantees, checked again so no caller can break it silently.
+        # What the database and the seed validation already guarantee, checked again so no
+        # caller can break it silently.
+        reward = (self.reward_calc, self.payout, self.reward_value)
+        if any(part is None for part in reward) and any(part is not None for part in reward):
+            raise ValueError("a reward needs its calc, payout and value together")
+        if self.reward_value is None and self.installments is None:
+            raise ValueError("a campaign gives a reward, installments or both")
         if not self.tiers:
             return
+        # Every step gives the same kinds of benefit: the engine reads a missing one as None.
+        for tier in self.tiers:
+            if (tier.reward_value is None) != (self.reward_value is None) or (
+                tier.installments is None
+            ) != (self.installments is None):
+                raise ValueError("a tier gives the same kinds of benefit as its campaign")
+        # The reward walks up the steps and stops at the last one reached.
         if self.min_spend is None:
             raise ValueError("a tiered campaign needs a min_spend: it is the first step")
         spends = [self.min_spend, *(tier.min_spend for tier in self.tiers)]

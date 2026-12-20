@@ -3,9 +3,14 @@ from decimal import Decimal
 import pytest
 
 from app.engine.enums import RewardCalc
-from app.engine.reward import next_step, reward
+from app.engine.reward import installments, next_step, reward
 from app.engine.types import Tier
-from tests.unit.engine_factories import make_campaign, make_purchase, make_tiered
+from tests.unit.engine_factories import (
+    make_campaign,
+    make_installments,
+    make_purchase,
+    make_tiered,
+)
 
 
 def test_fixed_reward_is_the_value() -> None:
@@ -76,6 +81,38 @@ def test_next_step(amount: str, expected: str | None) -> None:
     found = next_step(make_tiered(), Decimal(amount))
 
     assert found == (None if expected is None else Decimal(expected))
+
+
+@pytest.mark.parametrize(
+    ("amount", "expected"),
+    [
+        pytest.param("1500", 2, id="first-step"),
+        pytest.param("2999.99", 2, id="just-below-second"),
+        pytest.param("3000", 3, id="second-step"),
+        pytest.param("10000", 6, id="above-top"),
+    ],
+)
+def test_installments_are_the_highest_step_reached(amount: str, expected: int) -> None:
+    purchase = make_purchase(amount=Decimal(amount))
+
+    assert installments(make_installments(), purchase) == expected
+
+
+def test_installments_only_campaign_has_no_reward() -> None:
+    assert reward(make_installments(), make_purchase()) is None
+
+
+def test_reward_campaign_has_no_installments() -> None:
+    assert installments(make_campaign(), make_purchase()) is None
+
+
+def test_reward_and_installments_come_together() -> None:
+    campaign = make_campaign(installments=3)
+
+    assert (reward(campaign, make_purchase()), installments(campaign, make_purchase())) == (
+        Decimal("300.00"),
+        3,
+    )
 
 
 def test_campaign_without_tiers_has_no_next_step() -> None:

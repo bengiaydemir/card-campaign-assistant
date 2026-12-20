@@ -10,6 +10,7 @@ from tests.unit.engine_factories import (
     GOLD_CARD,
     MARKET,
     make_campaign,
+    make_installments,
     make_purchase,
     make_tiered,
 )
@@ -21,7 +22,7 @@ def offers(
     return recommend(purchase, campaigns, card_ids).offers
 
 
-def summary(found: tuple[Offer, ...]) -> list[tuple[int, int, Decimal]]:
+def summary(found: tuple[Offer, ...]) -> list[tuple[int, int, Decimal | None]]:
     return [(offer.campaign.id, offer.card_id, offer.reward) for offer in found]
 
 
@@ -178,4 +179,56 @@ def test_below_a_tiered_minimum_the_first_step_is_suggested() -> None:
     assert result.offers == ()
     assert result.near_misses == (
         NearMiss(campaign, GOLD_CARD, shortfall=Decimal("300"), reward=Decimal("300.00")),
+    )
+
+
+# ---------------------------------------------------------------- installments
+
+
+def test_installments_only_offer_carries_the_step_reached() -> None:
+    campaign = make_installments()
+
+    (offer,) = offers(make_purchase(amount=Decimal("3500")), [campaign], [GOLD_CARD])
+
+    assert offer == Offer(campaign, GOLD_CARD, reward=None, installments=3)
+
+
+def test_any_reward_comes_before_installments_only() -> None:
+    # Installments are not turned into TL, so even a small reward is listed first.
+    small_reward = make_campaign(id=1, reward_value=Decimal("50"), max_reward=None)
+    six_installments = make_installments(id=2, installments=6, tiers=())
+
+    found = offers(make_purchase(), [six_installments, small_reward], [GOLD_CARD])
+
+    assert [offer.campaign.id for offer in found] == [1, 2]
+
+
+def test_more_installments_come_first() -> None:
+    three = make_installments(id=1, installments=3, tiers=())
+    six = make_installments(id=2, installments=6, tiers=())
+
+    found = offers(make_purchase(), [three, six], [GOLD_CARD])
+
+    assert [offer.installments for offer in found] == [6, 3]
+
+
+def test_equal_reward_prefers_more_installments_over_payout() -> None:
+    # Points with installments beat a discount without: the reward is the same.
+    points_and_installments = make_campaign(id=1, payout=Payout.POINTS, installments=3)
+    discount = make_campaign(id=2, payout=Payout.DISCOUNT)
+
+    found = offers(make_purchase(), [discount, points_and_installments], [GOLD_CARD])
+
+    assert [offer.campaign.id for offer in found] == [1, 2]
+
+
+def test_next_installment_step_is_suggested() -> None:
+    # At 5,000 TL the 6-installment step is 1,000 TL away, under a quarter of 6,000 TL.
+    campaign = make_installments()
+
+    result = recommend(make_purchase(amount=Decimal("5000")), [campaign], [GOLD_CARD])
+
+    assert result.offers == (Offer(campaign, GOLD_CARD, reward=None, installments=3),)
+    assert result.near_misses == (
+        NearMiss(campaign, GOLD_CARD, shortfall=Decimal("1000"), reward=None, installments=6),
     )

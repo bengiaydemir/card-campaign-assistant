@@ -41,11 +41,10 @@ async def campaigns_for(session: AsyncSession, purchase: Purchase) -> list[Campa
     campaign_ids = [campaign.id for campaign, _ in rows]
     card_ids = await _card_ids(session, campaign_ids)
     tiers = await _tiers(session, campaign_ids)
-    rules = (
+    return [
         _to_rule(campaign, bank, card_ids.get(campaign.id, frozenset()), tiers.get(campaign.id, ()))
         for campaign, bank in rows
-    )
-    return [rule for rule in rules if rule is not None]
+    ]
 
 
 async def _card_ids(session: AsyncSession, campaign_ids: list[int]) -> dict[int, frozenset[int]]:
@@ -62,26 +61,25 @@ async def _card_ids(session: AsyncSession, campaign_ids: list[int]) -> dict[int,
 
 async def _tiers(session: AsyncSession, campaign_ids: list[int]) -> dict[int, tuple[Tier, ...]]:
     rows = await session.execute(
-        select(CampaignTier.campaign_id, CampaignTier.min_spend, CampaignTier.reward_value)
+        select(
+            CampaignTier.campaign_id,
+            CampaignTier.min_spend,
+            CampaignTier.reward_value,
+            CampaignTier.installments,
+        )
         .where(CampaignTier.campaign_id.in_(campaign_ids))
         # Lowest first, as CampaignRule expects.
         .order_by(CampaignTier.campaign_id, CampaignTier.min_spend)
     )
     found: defaultdict[int, list[Tier]] = defaultdict(list)
-    for campaign_id, min_spend, reward_value in rows:
-        # Steps of campaigns that only give installments: those campaigns are skipped too.
-        if reward_value is not None:
-            found[campaign_id].append(Tier(min_spend, reward_value))
+    for campaign_id, min_spend, reward_value, installments in rows:
+        found[campaign_id].append(Tier(min_spend, reward_value, installments))
     return {campaign_id: tuple(steps) for campaign_id, steps in found.items()}
 
 
 def _to_rule(
     campaign: Campaign, bank: str, card_ids: frozenset[int], tiers: tuple[Tier, ...]
-) -> CampaignRule | None:
-    # The engine does not rank campaigns that only give installments yet: they are skipped.
-    # The database keeps the three reward columns all set or all NULL.
-    if campaign.reward_calc is None or campaign.payout is None or campaign.reward_value is None:
-        return None
+) -> CampaignRule:
     return CampaignRule(
         id=campaign.id,
         bank=bank,
@@ -101,4 +99,5 @@ def _to_rule(
         source_url=campaign.source_url,
         card_ids=card_ids,
         tiers=tiers,
+        installments=campaign.installments,
     )

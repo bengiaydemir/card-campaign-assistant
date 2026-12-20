@@ -151,3 +151,31 @@ def test_invalid_purchase_is_rejected(overrides: dict[str, Any], message: str) -
 def test_invalid_tiers_are_rejected(overrides: dict[str, Any], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         make_tiered(**overrides)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        pytest.param({"payout": None}, "calc, payout and value together", id="half-reward"),
+        pytest.param(
+            {"reward_calc": None, "payout": None, "reward_value": None},
+            "a reward, installments or both",
+            id="gives-nothing",
+        ),
+    ],
+)
+def test_invalid_benefits_are_rejected(overrides: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        make_campaign(**overrides)
+
+
+@pytest.mark.parametrize(
+    "tier",
+    [
+        pytest.param(Tier(Decimal("5000"), Decimal("500"), 6), id="reward-tier-adds-installments"),
+        pytest.param(Tier(Decimal("5000"), None, None), id="tier-gives-nothing"),
+    ],
+)
+def test_tier_must_give_what_its_campaign_gives(tier: Tier) -> None:
+    with pytest.raises(ValueError, match="same kinds of benefit"):
+        make_tiered(tiers=(tier,))

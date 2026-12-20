@@ -3,14 +3,14 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.seed.loader import apply_seed
 from app.db.seed.schemas import SeedData
 from app.engine.enums import Channel, Payout, RewardCalc
 from app.engine.types import CampaignRule, Purchase, Tier
-from app.models import Campaign, CampaignTier, Card, Category, Merchant
+from app.models import Card, Category, Merchant
 from app.repositories.campaigns import campaigns_for
 
 pytestmark = pytest.mark.integration
@@ -163,18 +163,22 @@ async def test_rules_the_engine_checks_are_not_filtered(session: AsyncSession) -
     assert titles(await campaigns_for(session, await purchase(session))) == ["Strict"]
 
 
-async def test_campaign_that_only_gives_installments_is_skipped(session: AsyncSession) -> None:
-    # The seed cannot load such a campaign yet, so its reward is removed after loading.
-    await load(session, campaign("Installments only"), campaign("Cashback"))
-    await session.execute(
-        update(Campaign)
-        .where(Campaign.title == "Installments only")
-        .values(reward_calc=None, payout=None, reward_value=None, max_reward=None, installments=3)
+async def test_campaign_that_only_gives_installments_is_loaded(session: AsyncSession) -> None:
+    installments_only = campaign(
+        "Installments only",
+        reward=None,
+        max_reward=None,
+        installments=3,
+        tiers=[{"min_spend": 6000, "installments": 6}],
     )
-    installments_only = await session.scalar(
-        select(Campaign.id).where(Campaign.title == "Installments only")
-    )
-    session.add(CampaignTier(campaign_id=installments_only, min_spend=6000, installments=6))
-    await session.flush()
+    await load(session, installments_only)
 
-    assert titles(await campaigns_for(session, await purchase(session))) == ["Cashback"]
+    (rule,) = await campaigns_for(session, await purchase(session))
+
+    assert (rule.reward_calc, rule.payout, rule.reward_value, rule.installments) == (
+        None,
+        None,
+        None,
+        3,
+    )
+    assert rule.tiers == (Tier(Decimal("6000"), None, 6),)

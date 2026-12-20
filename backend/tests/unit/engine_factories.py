@@ -59,3 +59,18 @@ def make_purchase(**overrides: Any) -> Purchase:
         "merchant_id": SHOE_SHOP,
     }
     return Purchase(**(fields | overrides))
+
+
+def make_installments(**overrides: Any) -> CampaignRule:
+    """An installments-only campaign shaped like Amazon's: 2 installments from 1,500 TL,
+    3 from 3,000 TL, 6 from 6,000 TL, all at the cash price."""
+    fields: dict[str, Any] = {
+        "reward_calc": None,
+        "payout": None,
+        "reward_value": None,
+        "max_reward": None,
+        "installments": 2,
+        "min_spend": Decimal("1500"),
+        "tiers": (Tier(Decimal("3000"), None, 3), Tier(Decimal("6000"), None, 6)),
+    }
+    return make_campaign(**(fields | overrides))

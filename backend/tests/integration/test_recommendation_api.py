@@ -38,6 +38,29 @@ async def test_recommendation_is_returned(api: AsyncClient, session: AsyncSessio
     assert response.json()["near_misses"] == []
 
 
+async def test_installments_are_returned_without_a_reward(
+    api: AsyncClient, session: AsyncSession
+) -> None:
+    installments_only = campaign(
+        "Installments at Service Groceries",
+        reward=None,
+        max_reward=None,
+        installments=3,
+        tiers=[{"min_spend": 1500, "installments": 6}],
+    )
+    await load(session, installments_only)
+
+    # 1,200 TL reaches the first step (1,000 TL); the next is 300 TL away, under a quarter.
+    response = await api.post(URL, json=await body(session))
+
+    assert response.status_code == 200
+    (offer,) = response.json()["offers"]
+    assert (offer["reward"], offer["payout"], offer["installments"]) == (None, None, 3)
+    assert offer["paid_in_points"] is False
+    (near_miss,) = response.json()["near_misses"]
+    assert (near_miss["shortfall"], near_miss["installments"]) == ("300.00", 6)
+
+
 async def test_unknown_merchant_is_a_validation_error(
     api: AsyncClient, session: AsyncSession
 ) -> None:

@@ -65,8 +65,11 @@ class CampaignOffer(BaseModel):
     bank: str
     title: str
     card_id: int
-    reward: Decimal
-    payout: Payout
+    # Both null when the campaign only gives installments.
+    reward: Decimal | None
+    payout: Payout | None
+    # Interest-free installments at the cash price ("peşin 6 taksit"); null for none.
+    installments: int | None
     # Points are not cash: they cannot be withdrawn, are spent only at member merchants and
     # expire. A client must say so next to the amount.
     paid_in_points: bool
@@ -78,8 +81,8 @@ class CampaignOffer(BaseModel):
 
 
 class NearMissOffer(CampaignOffer):
-    """A campaign the purchase would reach with a little more spending; reward is what a
-    purchase of exactly the minimum earns."""
+    """A campaign the purchase would reach with a little more spending; reward and
+    installments are what a purchase of exactly that amount gets."""
 
     shortfall: Decimal
 
