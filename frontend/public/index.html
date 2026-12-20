@@ -67,6 +67,48 @@
       </form>
     </section>
 
+    <section id="ask" hidden>
+      <h2>Ne alıyorsunuz?</h2>
+      <div class="forms">
+        <form id="purchase-form">
+          <h3>Formla</h3>
+          <label>Tutar (TL)
+            <input name="amount" type="number" inputmode="decimal" min="0.01" step="0.01"
+                   max="99999999.99" required>
+          </label>
+          <label>Nerede
+            <select name="channel" required>
+              <option value="in_store">Mağazada</option>
+              <option value="online">Online</option>
+            </select>
+          </label>
+          <label>Ne için (mağaza ya da kategori)
+            <select name="target" id="target-select" required>
+              <optgroup label="Kategoriler" id="target-categories"></optgroup>
+              <optgroup label="Mağazalar" id="target-merchants"></optgroup>
+            </select>
+          </label>
+          <button type="submit">En iyi kartı bul</button>
+        </form>
+
+        <form id="text-form">
+          <h3>Cümleyle</h3>
+          <label>Alışverişinizi anlatın
+            <textarea name="text" rows="4" minlength="3" maxlength="500" required
+                      placeholder="Migros'tan 1.200 TL'lik alışveriş"></textarea>
+          </label>
+          <small>Cümleniz yalnızca bu alışverişi anlamak için kullanılır ve saklanmaz.</small>
+          <button type="submit">En iyi kartı bul</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="results" hidden aria-live="polite">
+      <h2>Sonuç</h2>
+      <p id="understood"></p>
+      <div id="result-groups"></div>
+    </section>
+
     <section id="catalog">
       <h2>Desteklenen kartlar</h2>
       <ul id="catalog-cards"></ul>

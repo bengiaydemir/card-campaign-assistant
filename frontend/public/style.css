@@ -72,3 +72,42 @@ small {
 #wallet-cards li {
   margin-bottom: 0.25rem;
 }
+
+textarea {
+  font: inherit;
+  padding: 0.35rem 0.5rem;
+  resize: vertical;
+}
+
+.offers {
+  padding-left: 1.25rem;
+}
+
+.offer {
+  margin-bottom: 0.75rem;
+  padding: 0.5rem;
+  border-left: 3px solid #d0d7de;
+}
+
+.offer.best {
+  border-left-color: #1a7f37;
+  background: #f0fff4;
+}
+
+.benefit {
+  font-size: 1.1rem;
+}
+
+.note {
+  color: #59636e;
+  font-size: 0.9rem;
+}
+
+.warn {
+  color: #9a6700;
+  font-size: 0.9rem;
+}
+
+#understood {
+  font-style: italic;
+}
