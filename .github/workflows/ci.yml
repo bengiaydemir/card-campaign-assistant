@@ -37,6 +37,19 @@ jobs:
       - run: uv run ruff check --output-format=github .
       - run: uv run ruff format --check .
       - run: uv run mypy app tests alembic/env.py
+      # The frontend writes API data with textContent only, and the CSP allows no inline
+      # code. A grep is crude, but it keeps either rule from being broken by accident.
+      - name: Frontend has no HTML sinks, eval or inline code
+        working-directory: frontend/public
+        run: |
+          # Comment lines are skipped: app.js names the banned calls in its header.
+          if grep -hnE 'innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|setTimeout\(\s*["'"'"'`]' -- *.js \
+            | grep -vE '^[0-9]+:\s*//'; then
+            echo "::error::HTML sink or string eval in the frontend"; exit 1
+          fi
+          if grep -hniE '<script>|<script [^>]*>[^<]|\son[a-z]+=|\sstyle=|javascript:' -- *.html; then
+            echo "::error::inline script, event handler or style in the HTML"; exit 1
+          fi
 
   security:
     name: Security scans
@@ -126,8 +139,9 @@ jobs:
           tags: card-campaign-assistant-backend:latest
           load: true
           push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # One cache scope per image, or the two builds would overwrite each other's cache.
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
           # The base stage installs the day's Debian security updates: never reuse it from
           # cache, or a stale layer would keep shipping CVEs fixed since it was built.
           # runtime too: it is built FROM base, and a cache hit there would bring back the
@@ -143,6 +157,24 @@ jobs:
           # Fail only on issues that have a fix available: those are actionable.
           only-fixed: true
           output-format: table
+      - name: Build web image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: frontend
+          tags: card-campaign-assistant-web:latest
+          load: true
+          push: false
+          # Never from cache: the image installs the day's Alpine security updates, and a
+          # cached layer would keep CVEs fixed since. The image is small; a cold build is cheap.
+          no-cache: true
+      - name: Scan web image for vulnerabilities (Grype)
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: card-campaign-assistant-web:latest
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
       - name: Start the production-like stack
         run: docker compose -f compose.yaml up -d --no-build --wait
       - name: Smoke test
@@ -152,6 +184,14 @@ jobs:
           headers=$(curl -fsS -D - -o /dev/null http://localhost:8000/health)
           echo "$headers" | grep -qi '^x-content-type-options: nosniff'
           ! echo "$headers" | grep -qi '^server:'
+
+          # The page: served with its CSP, the server's version hidden, GET and HEAD only.
+          web=$(curl -fsS -D - -o /dev/null http://localhost:3000/)
+          echo "$web" | grep -qi "^content-security-policy: default-src 'none'"
+          echo "$web" | grep -qi '^x-content-type-options: nosniff'
+          ! echo "$web" | grep -qiE '^server:.*[0-9]'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:3000/)" = 405
+          curl -fsS http://localhost:3000/config.json | grep -q '"apiOrigin"'
       - name: Logs on failure
         if: failure()
         run: docker compose -f compose.yaml logs
