@@ -370,7 +370,3 @@ they all share one limit.
 - **Error messages from the API are in English** while the page is in Turkish.
 - **Left out on purpose:** app-only extras ("+50 TL with BonusFlaş"), "first purchase only" and
   "once per day" rules. Every offer links to its full terms.
-
-### Known workarounds
-
-- `opentelemetry-api<1.46` constraint (`backend/pyproject.toml`): FastAPI 0.165 calls an API that changed in OpenTelemetry 1.46 with the old signature. To be removed once FastAPI ships a compatible release.

@@ -32,9 +32,6 @@ dev = [
 [tool.uv]
 # This is an application, not a library: dependencies only, no wheel is built.
 package = false
-# fastapi 0.165 calls opentelemetry._logs.get_logger() with the pre-1.46 signature and only
-# declares a lower bound. Cap it until fastapi ships a compatible release.
-constraint-dependencies = ["opentelemetry-api<1.46"]
 
 # ---------------------------------------------------------------- ruff
 [tool.ruff]
