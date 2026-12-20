@@ -7,6 +7,7 @@ from app.models.card import Card
 from app.models.category import Category
 from app.models.merchant import Merchant
 from app.models.user import User
+from app.models.user_card import UserCard
 
 __all__ = [
     "Bank",
@@ -19,5 +20,6 @@ __all__ = [
     "Payout",
     "RewardCalc",
     "User",
+    "UserCard",
     "campaign_cards",
 ]

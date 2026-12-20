@@ -20,13 +20,10 @@ DbId = Annotated[int, Field(gt=0, le=2_147_483_647)]
 # keeps the reward arithmetic exact.
 Amount = Annotated[Decimal, Field(gt=0, max_digits=10, decimal_places=2)]
 
-# More cards than anyone carries, but small enough that the engine's campaigns x cards loop
-# stays cheap.
-MAX_CARDS = 20
-
 
 class RecommendationRequest(BaseModel):
-    """What is being bought, and with which cards it could be paid."""
+    """What is being bought. The cards compared are the signed-in user's own, never a list
+    from the request."""
 
     # A typo in a field name is an error, not a silently ignored filter.
     model_config = ConfigDict(extra="forbid")
@@ -42,18 +39,11 @@ class RecommendationRequest(BaseModel):
     # never disagree.
     merchant_id: DbId | None = None
     category_id: DbId | None = None
-    card_ids: list[DbId] = Field(min_length=1, max_length=MAX_CARDS)
 
     @model_validator(mode="after")
     def _one_target(self) -> Self:
         if (self.merchant_id is None) == (self.category_id is None):
             raise ValueError("give exactly one of merchant_id or category_id")
-        return self
-
-    @model_validator(mode="after")
-    def _unique_cards(self) -> Self:
-        if len(set(self.card_ids)) != len(self.card_ids):
-            raise ValueError("card_ids must not repeat")
         return self
 
 

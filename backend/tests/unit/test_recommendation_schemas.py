@@ -4,7 +4,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from app.schemas.recommendation import MAX_CARDS, RecommendationRequest
+from app.schemas.recommendation import RecommendationRequest
 
 
 def request(**overrides: Any) -> dict[str, Any]:
@@ -14,7 +14,6 @@ def request(**overrides: Any) -> dict[str, Any]:
         "on": "2026-12-15",
         "channel": "online",
         "merchant_id": 1,
-        "card_ids": [1, 2],
     }
     return body | overrides
 
@@ -53,11 +52,7 @@ def test_category_alone_is_a_target() -> None:
         pytest.param({"category_id": 3}, "exactly one of", id="two-targets"),
         pytest.param({"merchant_id": 0}, "greater than 0", id="zero-id"),
         pytest.param({"merchant_id": 2**31}, "less than or equal", id="id-beyond-int4"),
-        pytest.param({"card_ids": []}, "at least 1 item", id="no-cards"),
-        pytest.param({"card_ids": [1, 1]}, "must not repeat", id="repeated-card"),
-        pytest.param(
-            {"card_ids": list(range(1, MAX_CARDS + 2))}, f"at most {MAX_CARDS} items", id="many"
-        ),
+        pytest.param({"card_ids": [1]}, "Extra inputs are not permitted", id="cards-in-body"),
         pytest.param({"user_id": 7}, "Extra inputs are not permitted", id="unknown-field"),
     ],
 )

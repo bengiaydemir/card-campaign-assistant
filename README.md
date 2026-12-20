@@ -131,18 +131,26 @@ interactively and never stored. Running it again re-syncs passwords and grants w
 
 ### Using the API
 
-Until login arrives in Stage 2, the request names the cards to compare. The ids come from the
-catalog endpoints.
+Sign up, log in, add the cards you carry; recommendations then compare only those cards.
+The catalog is public; everything else needs the access token from login (valid 15 minutes).
 
 | Endpoint | Returns |
 |---|---|
 | `GET /api/v1/categories`, `/merchants`, `/cards` | What a request can refer to, sorted by name |
-| `POST /api/v1/recommendations` | The campaigns a purchase earns, best first, and the ones a little more spending would unlock |
+| `POST /api/v1/auth/register`, `/auth/login` | A new account; an access token |
+| `GET /api/v1/me/cards`, `PUT` / `DELETE /api/v1/me/cards/{card_id}` | Your wallet (at most 20 cards) |
+| `POST /api/v1/recommendations` | The campaigns a purchase earns with your cards, best first, and the ones a little more spending would unlock |
 
 ```bash
-curl -X POST http://localhost:8000/api/v1/recommendations \
+API=http://localhost:8000/api/v1
+curl -X POST $API/auth/register -H 'content-type: application/json' \
+  -d '{"username": "ayse_1", "password": "correct horse battery"}'
+TOKEN=$(curl -s -X POST $API/auth/login -H 'content-type: application/json' \
+  -d '{"username": "ayse_1", "password": "correct horse battery"}' | jq -r .access_token)
+curl -X PUT $API/me/cards/8 -H "Authorization: Bearer $TOKEN"
+curl -X POST $API/recommendations -H "Authorization: Bearer $TOKEN" \
   -H 'content-type: application/json' \
-  -d '{"amount": "5000", "channel": "online", "merchant_id": 1, "card_ids": [8]}'
+  -d '{"amount": "5000", "channel": "online", "merchant_id": 1}'
 ```
 
 An offer can give a reward in TL (`reward` with its `payout`: discount, cashback or points),

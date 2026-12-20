@@ -4,12 +4,30 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Card, Merchant
-from tests.integration.test_recommendation_service import CARD, MARKET, campaign, id_of, load
+from app.core.config import Settings
+from app.core.tokens import create_access_token
+from app.models import Merchant
+from tests.integration.test_recommendation_service import (
+    CARD,
+    MARKET,
+    campaign,
+    id_of,
+    load,
+    user_carrying,
+)
 
 pytestmark = pytest.mark.integration
 
 URL = "/api/v1/recommendations"
+
+
+@pytest.fixture
+async def api(api: AsyncClient, session: AsyncSession, test_settings: Settings) -> AsyncClient:
+    """The shared client, signed in as a user carrying CARD."""
+    await load(session)
+    user = await user_carrying(session, "api_user", CARD)
+    api.headers["Authorization"] = f"Bearer {create_access_token(user.id, test_settings)}"
+    return api
 
 
 async def body(session: AsyncSession, **overrides: Any) -> dict[str, Any]:
@@ -18,7 +36,6 @@ async def body(session: AsyncSession, **overrides: Any) -> dict[str, Any]:
         "on": "2026-12-15",
         "channel": "in_store",
         "merchant_id": await id_of(session, Merchant, MARKET),
-        "card_ids": [await id_of(session, Card, CARD)],
     }
     return fields | overrides
 
@@ -75,3 +92,24 @@ async def test_unknown_merchant_is_a_validation_error(
             {"type": "unknown_merchant", "loc": ["body", "merchant_id"], "msg": "unknown merchant"}
         ]
     }
+
+
+async def test_recommendation_needs_a_signed_in_user(
+    api: AsyncClient, session: AsyncSession
+) -> None:
+    del api.headers["Authorization"]
+
+    response = await api.post(URL, json=await body(session))
+
+    assert response.status_code == 401
+
+
+async def test_cards_cannot_be_named_in_the_request(
+    api: AsyncClient, session: AsyncSession
+) -> None:
+    # The old field is refused, not ignored: a client cannot pick cards it does not carry.
+    response = await api.post(URL, json=await body(session, card_ids=[1]))
+
+    assert response.status_code == 422
+    (error,) = response.json()["detail"]
+    assert error["loc"] == ["body", "card_ids"]

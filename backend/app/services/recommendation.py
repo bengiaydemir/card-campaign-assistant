@@ -12,6 +12,7 @@ from app.engine.ranking import NearMiss, Offer, recommend
 from app.engine.types import Purchase
 from app.models import Merchant
 from app.repositories.campaigns import campaigns_for
+from app.repositories.user_cards import card_ids_of
 from app.schemas.recommendation import (
     CampaignOffer,
     NearMissOffer,
@@ -33,11 +34,18 @@ def today_in_turkey() -> date:
 
 
 async def recommendations(
-    session: AsyncSession, request: RecommendationRequest, today: date | None = None
+    session: AsyncSession,
+    request: RecommendationRequest,
+    user_id: int,
+    today: date | None = None,
 ) -> RecommendationResponse:
+    """The best ways to pay with the cards ``user_id`` carries; none carried, none found."""
     purchase = await _purchase(session, request, today or today_in_turkey())
+    card_ids = await card_ids_of(session, user_id)
+    if not card_ids:
+        return RecommendationResponse(offers=[], near_misses=[])
     campaigns = await campaigns_for(session, purchase)
-    result = recommend(purchase, campaigns, request.card_ids)
+    result = recommend(purchase, campaigns, card_ids)
     return RecommendationResponse(
         offers=[_offer(offer) for offer in result.offers],
         near_misses=[_near_miss(near_miss) for near_miss in result.near_misses],
