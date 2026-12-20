@@ -7,7 +7,7 @@ combination** for a purchase.
 > *"Spor ayakkabı almak istiyorum, 3.000 TL civarı."* (I want to buy running shoes, around 3,000 TL.)
 > → **Decathlon + Bonus:** 300 TL in points (min. spend 2,500 TL, valid until 31 December)
 
-1. An LLM turns the free-text request into structured data (category, amount, eligible merchants).
+1. Optionally, a local LLM turns a free-text request into structured data (amount, merchant or category, channel); a form does the same without it.
 2. Active campaigns on the user's cards are matched against those merchants and categories.
 3. The real benefit of each option is calculated (discount/points, minimum spend, cap, channel, dates).
 4. Options are ranked and returned with the reasoning behind them.
@@ -22,8 +22,8 @@ The project is built **secure by design**: see [Security](#security) and the
 | 0 | Repo skeleton, Docker, CI, health checks, security baseline | ✅ |
 | 1 | Data model, real seed data, recommendation engine, recommendation and catalog endpoints | ✅ |
 | 2 | Users, JWT login, each user's own cards, rate limiting | ✅ |
-| 3 | LLM adapter: free text → structured purchase (mock + one free provider) | ⏳ |
-| 4 | Simple one-page frontend | |
+| 3 | LLM adapter: free text → structured purchase (rule-based mock + local Ollama model) | ✅ |
+| 4 | Simple one-page frontend | ⏳ |
 
 **Future work** (designed, not scheduled): a worker that collects campaign pages and extracts
 their rules with the LLM (SSRF and robots.txt controls are in the
@@ -41,6 +41,7 @@ flowchart LR
         dbinit["db-init<br/>roles + databases<br/>(one-shot)"]
         migrate["migrate<br/>alembic upgrade head<br/>(one-shot)"]
         db[("db<br/>PostgreSQL 18")]
+        ollama["ollama<br/>local model<br/>(optional profile)"]
     end
 
     api -->|app role| db
@@ -48,7 +49,7 @@ flowchart LR
     dbinit -->|admin role| db
     migrate -->|migrator role| db
     worker -.->|later stage| banks[[Bank campaign pages]]
-    api -.->|later stage| llm[[LLM provider<br/>adapter]]
+    api -.->|free text only| ollama
 ```
 
 **Startup order:** `db` becomes healthy → `db-init` creates/updates the roles and databases →
@@ -66,7 +67,8 @@ flowchart LR
 | `core/` | Settings, logging, error handling, security headers, password hashing, access tokens, rate limits. |
 | `db/` | Engine, session, declarative base, role provisioning. |
 | `worker/` | Background process (same image as the API, separate container). |
-| `engine/` *(Stage 1)* | Recommendation/calculation engine: framework-free, pure Python. |
+| `engine/` | Recommendation/calculation engine: framework-free, pure Python. |
+| `llm/` | Free text → structured purchase: the parser contract, a rule-based mock and the Ollama adapter. Nothing else knows which provider runs. |
 
 ## Getting started
 
@@ -140,6 +142,7 @@ The catalog is public; everything else needs the access token from login (valid 
 | `POST /api/v1/auth/register`, `/auth/login` | A new account; an access token |
 | `GET /api/v1/me/cards`, `PUT` / `DELETE /api/v1/me/cards/{card_id}` | Your wallet (at most 20 cards) |
 | `POST /api/v1/recommendations` | The campaigns a purchase earns with your cards, best first, and the ones a little more spending would unlock |
+| `POST /api/v1/recommendations/text` | The same, with the purchase in words; says how the text was read |
 
 ```bash
 API=http://localhost:8000/api/v1
@@ -156,6 +159,25 @@ curl -X POST $API/recommendations -H "Authorization: Bearer $TOKEN" \
 An offer can give a reward in TL (`reward` with its `payout`: discount, cashback or points),
 interest-free installments (`installments`, "peşin fiyatına 6 taksit"), or both. Money is
 sent as a string (`"300.00"`), so no client turns it into a float.
+
+**Free text.** `{"text": "Mavi'den 1.500 TL'lik kot pantolon"}` returns `understood` (amount,
+channel, merchant, category) and one result per channel: the one the text names, or both
+online and in store when it names none. A text without an amount, or without a merchant or
+category from the catalog, gets a 422 rather than a guess. By default (`LLM_PROVIDER=mock`) a
+rule-based parser reads simple texts. For a real model, kept on your machine:
+
+```bash
+docker compose --profile llm up -d                    # starts the optional ollama service
+docker compose exec ollama ollama pull gemma3:4b      # once, about 3.4 GB
+# then set LLM_PROVIDER=ollama in .env and restart the api
+```
+
+Smoke test with `gemma3:4b` on a CPU, against the real catalog: 8 of 10 Turkish sentences
+fully right, about 15 seconds each; the other two differed only in the channel, which then
+means both are compared. Two problems it found are fixed in code: offered `null` for the
+amount, the model chose it every time (the amount is now a number, 0 meaning "no price"), and
+it once answered with a real merchant the text never named (merchants must now be named in
+the text). A prompt-injection attempt in one of the sentences changed nothing.
 
 **How options are ranked:** the larger reward first; on an equal reward, more installments,
 then the payout closest to cash (discount, cashback, points). Offers that only give
@@ -276,11 +298,23 @@ it. The full analysis (data flows, trust boundaries, STRIDE, accepted risks) is 
 `FORWARDED_ALLOW_IPS` to the proxy's address; otherwise every user appears as the proxy and
 they all share one limit.
 
+### In place (Stage 3)
+
+| Area | Control | Threat it addresses |
+|---|---|---|
+| Prompt | Fixed system prompt; the user's text only inside `<purchase>` tags, with `<` and `>` replaced so it cannot close them; the prompt says the text is data, never instructions | Prompt injection taking over the task |
+| Model | No tools, no database, no network: it can only fill four fields; its answer is never executed or rendered as HTML | An obeyed injection doing anything beyond a wrong answer |
+| Output | JSON schema sent with the request (catalog names as enums), then validated again as a strict Pydantic model: unknown fields, sub-kuruş or out-of-range amounts refused; amounts parsed as `Decimal` | Malformed or implausible output reaching the engine |
+| Output | Names matched exactly against the catalog in code (the enum is not trusted as a guarantee); a merchant must be named in the user's text; a missing amount or target is a 422, never a guess | A model inventing a merchant or a value: wrong advice that looks right |
+| Transparency | The response says how the text was read (`understood`) | A misreading, or an injection that changed the answer, going unnoticed |
+| Privacy | Only the text and catalog names reach the parser, never the user, wallet or account (tested); the model runs locally; the text is never logged (tested) | Personal data leaking to a provider or into logs |
+| Availability | Text limited to 500 characters; 10 requests a minute per user, checked before the model runs; timeout and output-token cap; a failing model is a 503 with a fixed message, the cause only in the server log; the core endpoints never depend on the model | CPU exhaustion, a slow or broken model taking the service down, error details leaking |
+| Configuration | Provider URL from configuration only, `http(s)` only, no redirects followed; Ollama image pinned by digest, no published port, same container hardening plus a memory limit | SSRF; a compromised or runaway model container |
+
 ### Planned, by stage
 
 | Stage | Feature | Threats to design for |
 |---|---|---|
-| 3 | LLM adapter | Prompt injection, output validation against a strict schema, LLM cost exhaustion, personal data sent to the provider |
 | 4 | Frontend | XSS, token storage in the browser, CSP for the web app |
 
 ### Known limitations
@@ -309,6 +343,13 @@ they all share one limit.
   usernames (personal data under KVKK/GDPR): the log system they are shipped to must keep
   them only for a limited time. Rejected access tokens are not recorded (too noisy to be
   useful at this size).
+- **The local model is slow and only lightly measured.** About 15 seconds a sentence on a
+  CPU, and the prompt was checked on 10 sentences only. The form-based endpoint stays the
+  main path; free text is an extra.
+- **An injection can still change the model's answer.** The controls bound what it can do
+  (four checked fields, shown back as `understood`), not whether the model is fooled.
+- **Ollama does not document that it enforces `enum` in the schema.** Catalog names are
+  therefore checked again in code; the schema only guides the model.
 - **Left out on purpose:** app-only extras ("+50 TL with BonusFlaş"), "first purchase only" and
   "once per day" rules. Every offer links to its full terms.
 

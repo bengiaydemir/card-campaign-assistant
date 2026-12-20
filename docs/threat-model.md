@@ -5,12 +5,12 @@ boundaries, then STRIDE per element. Each threat has a status: **Done** (impleme
 tested), **Planned** (designed for a specific stage) or **Accepted** (residual risk, with the
 reason).
 
-*Last updated: Stage 2 (accounts, login with access tokens, each user's own cards, rate limits).*
+*Last updated: Stage 3 (free-text purchases read by a rule-based mock or a local Ollama model).*
 
 ## 1. System overview
 
-The user describes a purchase in free text; an LLM extracts structured intent; the
-recommendation engine matches it with active campaigns on the user's cards and ranks the
+The user describes a purchase in a form, or in free text that a local LLM (optional) turns
+into the same structured fields; the recommendation engine matches it with active campaigns on the user's cards and ranks the
 options. Campaigns are real ones, read by hand from the banks' pages and loaded from seed
 files. A background worker that collects campaign pages and turns their text into rules with
 the LLM is future work: its threats are kept below so the design is ready, marked
@@ -58,7 +58,7 @@ flowchart LR
 | Integrity of campaign rules | Wrong rules mean wrong recommendations and real financial loss for users | High |
 | Database credentials (app, migrator, admin) | Lead to data theft or tampering | High |
 | Token signing key (`JWT_SECRET`) | Whoever holds it can mint a token for any user | High |
-| LLM API key and quota | Cost abuse, denial of service | Medium |
+| Model capacity (local CPU now; API key and quota with a hosted provider) | Denial of service; cost abuse with a hosted provider | Medium |
 | Availability of the API | Core function | Medium |
 
 ## 3. Threats and controls (STRIDE)
@@ -90,7 +90,7 @@ flowchart LR
 | D | Login used to exhaust CPU and memory (each attempt runs a 64 MiB Argon2 hash) | The rate limit is checked before any hashing; passwords are at most 128 characters | Done |
 | D | The rate limiter's own memory exhausted by many addresses | At most `limit` timestamps per key; expired keys swept every window; past 100,000 keys new ones are refused (fail closed) | Done |
 | D | Rate limits bypassed with several instances, or by spoofing `X-Forwarded-For` | Counters are per process (one instance for now); `X-Forwarded-For` is trusted only from uvicorn's `FORWARDED_ALLOW_IPS` | Accepted (single instance) |
-| D | LLM endpoint abused to burn quota or block the service | Per-user rate limits, input length limits, request timeouts | Planned (Stage 3) |
+| D | Free-text endpoint abused to burn the model's capacity or block the service | Text at most 500 characters; 10 requests a minute per user, checked before the model runs; timeout and output-token cap; the core endpoints never call the model | Done |
 | I | Error responses reveal what the database holds | An unknown merchant is a 422 shaped like any validation error, with no detail about the database | Done |
 | E | Horizontal privilege escalation (IDOR: another user's cards) | No user id in any path; the user always comes from the token, and every wallet query in the repository filters on it; tests with two users reading and deleting across wallets | Done |
 | E | A recommendation uses cards the user does not carry | The request cannot name cards (`card_ids` is refused); only the user's wallet is compared | Done |
@@ -126,10 +126,17 @@ seed validation, with readable errors, and by the database, whatever path writes
 
 | STRIDE | Threat | Control | Status |
 |---|---|---|---|
-| T | Prompt injection in user text changes the model's task | User text passed as data in a fixed template; output only accepted if it validates against a strict Pydantic schema; the model cannot call tools or reach the database | Planned (Stage 3) |
+| T | Prompt injection in user text changes the model's task | Fixed system prompt saying the text is data; the text only inside `<purchase>` tags, `<` and `>` replaced so it cannot close them (tested); the model has no tools, database or network and can only fill four fields | Done |
+| T | An obeyed injection, or a plain mistake, yields a wrong answer | Answer constrained by a JSON schema, validated again as a strict Pydantic model; names matched exactly against the catalog; the response shows how the text was read. A fooled model can still pick a wrong amount or catalog name | Accepted (bounded, visible) |
+| T | The model invents a merchant that exists in the catalog but not in the text (seen with gemma3:4b: "markette" read as a shoe store) | A merchant is used only if its name starts a word of the user's text; otherwise the category alone is used | Done |
+| T | The model fills a missing value instead of leaving it out | A missing amount or target is a 422, never a guess; the amount has no `null` option (small models chose it every time) and 0 stands for "no price" | Done |
 | T | Stored prompt injection in scraped campaign text | Same schema validation; extracted rules are bounded (e.g. discount ≤ 100 %, positive amounts) and flagged for review when implausible | Future work |
-| I | Personal data sent to a third-party provider | Only the purchase text is sent, never identities or card lists; local model (Ollama) supported | Planned (Stage 3) |
-| D | Provider slow or down | Timeouts, retries with backoff, mock provider for tests | Planned (Stage 3) |
+| I | Personal data sent to a third-party provider | The model runs locally (Ollama); only the text and catalog names reach the parser, never the user, wallet or account (tested) | Done |
+| I | Purchase texts (which may hold personal details) kept in logs | The audit record says only the outcome; the text is never logged (tested) | Done |
+| I | Provider errors or internals in responses | A failing model is a 503 with a fixed message; the cause goes to the server log only | Done |
+| D | Provider slow or down | Timeout (60 s by default) and a cap on answer tokens; failures are a 503; the rule-based mock needs nothing running and is the default; no retries, so a stuck model does not pile up work | Done |
+| S / T | The provider URL pointed at another service (SSRF) or a redirect followed elsewhere | URL only from configuration, `http(s)` only; redirects never followed | Done |
+| E | A compromised or runaway model container | Optional `llm` profile; image pinned by digest (a release at least a week old); no published port; `cap_drop: ALL`, `no-new-privileges`, PID and memory limits | Done |
 
 ### Campaign collection worker (TB4, future work)
 
@@ -172,6 +179,8 @@ seed validation, with readable errors, and by the database, whatever path writes
 | No password reset | No email address is kept (data minimisation) | If accounts gain value worth recovering |
 | Registration reveals whether a username is taken | No email to confirm through; rate limited | — |
 | Rate limit counters are per process and reset on restart | One instance; Redis would add a service to run and secure | When running more than one instance |
+| The local model is slow (about 15 s a sentence on a CPU) and was checked on 10 sentences only | Free text is an extra next to the form-based endpoint; the mock is the default | If free text becomes the main path |
+| Ollama does not document that `enum` in the schema is enforced | Catalog names are checked again in code; the schema only guides the model | — |
 | No `aud` claim | One service signs and verifies the tokens; an audience matters only when several services accept them | If another service starts accepting these tokens |
 
 ## 5. Out of scope
