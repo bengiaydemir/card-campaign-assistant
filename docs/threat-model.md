@@ -5,7 +5,7 @@ boundaries, then STRIDE per element. Each threat has a status: **Done** (impleme
 tested), **Planned** (designed for a specific stage) or **Accepted** (residual risk, with the
 reason).
 
-*Last updated: Stage 3 (free-text purchases read by a rule-based mock or a local Ollama model).*
+*Last updated: Stage 4 (a one-page frontend served by nginx, calling the API from the browser).*
 
 ## 1. System overview
 
@@ -18,8 +18,9 @@ the LLM is future work: its threats are kept below so the design is ready, marke
 
 ```mermaid
 flowchart LR
-    browser([Browser / frontend])
+    browser([Browser])
     subgraph host[Docker host]
+        web["Web (nginx, static files)"]
         api[API]
         worker[Worker]
         jobs["db-init, migrate<br/>(one-shot jobs)"]
@@ -29,6 +30,7 @@ flowchart LR
     banks[[Bank campaign pages]]
     ci[[GitHub Actions / registries]]
 
+    browser -- "TB1: page" --> web
     browser -- "TB1: HTTPS, JWT" --> api
     api -- "TB2: app role" --> db
     worker -- "TB2: app role" --> db
@@ -43,7 +45,7 @@ flowchart LR
 
 | ID | Boundary | What crosses it |
 |---|---|---|
-| TB1 | Internet → API | Untrusted requests: credentials, tokens, free-text purchase descriptions |
+| TB1 | Internet → API and web | Untrusted requests: credentials, tokens, free-text purchase descriptions; requests for the page. Back to the browser: data that the page must never treat as code |
 | TB2 | Processes → database | SQL with a role whose privileges depend on the process |
 | TB3 | App → LLM provider | Prompts containing user text or scraped text; model output coming back is untrusted |
 | TB4 | Worker → bank websites | Untrusted HTML/text from third parties |
@@ -95,6 +97,23 @@ flowchart LR
 | E | Horizontal privilege escalation (IDOR: another user's cards) | No user id in any path; the user always comes from the token, and every wallet query in the repository filters on it; tests with two users reading and deleting across wallets | Done |
 | E | A recommendation uses cards the user does not carry | The request cannot name cards (`card_ids` is refused); only the user's wallet is compared | Done |
 | E | Running production with development defaults | Startup fails on placeholder/short passwords or non-HTTPS origins in production | Done |
+
+### Frontend (TB1)
+
+The page is plain HTML and JavaScript from the `web` container; the browser calls the API
+directly with the bearer token.
+
+| STRIDE | Threat | Control | Status |
+|---|---|---|---|
+| T / I | XSS: a campaign title, username or error message rendered as HTML runs script and steals the token | Data written with `textContent` only; no `innerHTML`, `eval` or inline code, enforced by a grep in CI; CSP `default-src 'none'` with scripts from the page's own origin only | Done |
+| I | Injected script sends data elsewhere | CSP `connect-src` limited to the page and the API's origins; no images or frames from elsewhere | Done |
+| I | A token stolen from browser storage, or left behind on a shared computer | Token kept in a variable only, never in storage or cookies (tested in a browser); gone on reload or sign-out; 15-minute lifetime | Done |
+| S | CSRF: another site makes the browser act as the user | No cookie is ever sent (`credentials: "omit"`; CORS without credentials): a request without the bearer token is anonymous | Done |
+| T | Clickjacking: the page framed by another site | `frame-ancestors 'none'`, `X-Frame-Options: DENY` | Done |
+| T | A stored link runs script, or the opened bank page controls ours | Links only for `https:` URLs (on top of the database check), `rel="noopener noreferrer"` | Done |
+| I | The page address leaks to the bank's site; the server version helps an attacker | `Referrer-Policy: no-referrer`; `Server: nginx` without a version (checked in CI) | Done |
+| E | A compromised web server changes the page | nginx as UID 101, read-only root filesystem, files owned by root, `cap_drop: ALL`; GET and HEAD only | Done |
+| T | Script injected by a reachable XSS reads the token from memory | CSP and `textContent` make the XSS itself unlikely; an HttpOnly cookie would hide the token from scripts | Accepted |
 
 ### Database (TB2)
 
@@ -163,7 +182,8 @@ seed validation, with readable errors, and by the database, whatever path writes
 | T | Compromised GitHub Action (moved tag) | All actions pinned to commit SHAs; workflows audited by zizmor | Done |
 | T | Compromised base image (moved tag) | Images pinned by digest | Done |
 | T | Malicious or vulnerable Python package | `uv.lock` with hashes; pip-audit in CI; Dependabot with a 7-day cooldown | Done |
-| T | Vulnerable OS packages in the image | Grype scan in CI, fails on fixable high/critical | Done |
+| T | Vulnerable OS packages in the images | Grype scan of the API and web images in CI, fails on fixable high/critical; both install the day's security updates at build time and CI builds those layers without cache | Done |
+| T | Malicious or vulnerable JavaScript package | None used: no npm, no framework, no build step | Done |
 | I | Secret committed to the repository | gitleaks as pre-commit hook and over the full git history in CI | Done |
 | E | CI token abused by a compromised step | `GITHUB_TOKEN` read-only; `persist-credentials: false` on checkout | Done |
 
@@ -172,7 +192,8 @@ seed validation, with readable errors, and by the database, whatever path writes
 | Risk | Reason | Revisit |
 |---|---|---|
 | Medium-severity CVEs in the Python 3.12 interpreter, fixed only in newer minor versions | 3.12 is required by the project brief and receives security fixes until 2028 | When moving to a newer Python |
-| Debian packages fixed after the pinned base image was built | Every build installs the day's security updates, and CI rebuilds those stages without cache; Dependabot also refreshes the digest. Builds are therefore not bit-for-bit reproducible | Weekly (Dependabot) |
+| Debian and Alpine packages fixed after the pinned base images were built | Every build installs the day's security updates, and CI rebuilds those layers without cache; Dependabot also refreshes the digests. Builds are therefore not bit-for-bit reproducible | Weekly (Dependabot) |
+| The access token is in JavaScript memory, where an XSS could read it | No storage, a strict CSP and `textContent` only; an HttpOnly cookie needs CSRF protection and a same-site deployment | If the frontend grows or third-party scripts are added |
 | Unencrypted traffic between containers | Single host, isolated Docker network | If the database moves to another host |
 | Development placeholders in `.env.example` | Rejected at startup in production | — |
 | Access tokens cannot be revoked; no logout on the server | Tokens live 15 minutes and are checked against the user table on every request; a revocation list or refresh tokens add state for little gain at this size | If sessions must be ended remotely |

@@ -4,8 +4,8 @@ Turkish banks run a large number of credit card campaigns, and keeping track of 
 This app looks at the cards a user owns and recommends the **most rewarding merchant + card
 combination** for a purchase.
 
-> *"Spor ayakkabı almak istiyorum, 3.000 TL civarı."* (I want to buy running shoes, around 3,000 TL.)
-> → **Decathlon + Bonus:** 300 TL in points (min. spend 2,500 TL, valid until 31 December)
+> *"FLO'dan 3.000 TL'lik ayakkabı alacağım."* (I'll buy shoes at FLO for 3,000 TL.)
+> → **FLO + İş Bankası Maximum:** 300 TL in MaxiPuan points (min. spend 2,500 TL, valid until 31 December)
 
 1. Optionally, a local LLM turns a free-text request into structured data (amount, merchant or category, channel); a form does the same without it.
 2. Active campaigns on the user's cards are matched against those merchants and categories.
@@ -23,7 +23,7 @@ The project is built **secure by design**: see [Security](#security) and the
 | 1 | Data model, real seed data, recommendation engine, recommendation and catalog endpoints | ✅ |
 | 2 | Users, JWT login, each user's own cards, rate limiting | ✅ |
 | 3 | LLM adapter: free text → structured purchase (rule-based mock + local Ollama model) | ✅ |
-| 4 | Simple one-page frontend | ⏳ |
+| 4 | Simple one-page frontend | ✅ |
 
 **Future work** (designed, not scheduled): a worker that collects campaign pages and extracts
 their rules with the LLM (SSRF and robots.txt controls are in the
@@ -33,9 +33,11 @@ their rules with the LLM (SSRF and robots.txt controls are in the
 
 ```mermaid
 flowchart LR
-    user([User]) -->|HTTP / JSON| api
+    user([Browser]) -->|page| web
+    user -->|HTTP / JSON + JWT| api
 
     subgraph docker[docker compose]
+        web["web<br/>nginx: static page"]
         api["api<br/>FastAPI + Uvicorn"]
         worker["worker<br/>campaign collection"]
         dbinit["db-init<br/>roles + databases<br/>(one-shot)"]
@@ -53,7 +55,8 @@ flowchart LR
 ```
 
 **Startup order:** `db` becomes healthy → `db-init` creates/updates the roles and databases →
-`migrate` upgrades the schema → `api` and `worker` start.
+`migrate` upgrades the schema → `api` and `worker` start. `web` needs nothing: it serves
+files, and the page calls the API from the browser.
 
 ### Layers (`backend/app`)
 
@@ -96,6 +99,7 @@ docker compose up --build
 | http://localhost:8000/health | Liveness: is the process up |
 | http://localhost:8000/health/ready | Readiness: is the database reachable |
 | http://localhost:8000/docs | OpenAPI / Swagger (disabled in production) |
+| http://localhost:3000 | The app: sign up, add the cards you carry, then ask by form or in a sentence |
 
 `docker compose up` also loads `compose.override.yaml` automatically: the code is bind-mounted
 and the api and worker restart on changes (hot reload). To run the production-like image
@@ -218,7 +222,8 @@ docker compose run --rm migrate
 Python 3.12 · FastAPI · Pydantic v2 · pydantic-settings · SQLAlchemy 2 (async) + asyncpg ·
 Alembic · PostgreSQL 18 · uv · Ruff · mypy (strict) · pytest + pytest-asyncio + coverage ·
 pre-commit · Docker (multi-stage) · GitHub Actions · Dependabot · gitleaks · pip-audit ·
-Grype · zizmor
+Grype · zizmor · frontend: plain HTML, CSS and JavaScript (no build step, no npm) served by
+unprivileged nginx
 
 ## Design decisions
 
@@ -232,6 +237,7 @@ Grype · zizmor
 - **Separate test database.** Tests always connect to `<DB_NAME>_test` and never touch development data. Simpler than Testcontainers, because no Docker socket is needed inside the container. In CI the same database runs as a GitHub Actions service container.
 - **Runs with and without Docker.** The app reads its settings only from environment variables and does not know where it runs (12-factor). Docker provides a production-like environment and the path to deployment; running locally gives fast iteration and a debugger. The same provisioning module serves Docker, CI and local setups.
 - **PostgreSQL 18.** Mature (several patch releases) and supported until 2030; brings native `uuidv7()` for time-ordered primary keys, asynchronous I/O and SCRAM-only password authentication by default.
+- **A frontend without a build step.** One HTML page, one stylesheet and one script, served as static files by nginx. No framework and no npm packages means no JavaScript supply chain to audit, and a strict CSP is easy to keep: there is no inline code to allow. The page talks to the API from the browser with the bearer token, so the API needs no cookies and no CSRF protection.
 - **Windows compatibility.** `.gitattributes` enforces LF line endings (shell scripts with CRLF fail inside Linux containers). Docker Desktop does not forward file-change events into containers, so hot reload uses polling.
 
 ## Security
@@ -311,11 +317,17 @@ they all share one limit.
 | Availability | Text limited to 500 characters; 10 requests a minute per user, checked before the model runs; timeout and output-token cap; a failing model is a 503 with a fixed message, the cause only in the server log; the core endpoints never depend on the model | CPU exhaustion, a slow or broken model taking the service down, error details leaking |
 | Configuration | Provider URL from configuration only, `http(s)` only, no redirects followed; Ollama image pinned by digest, no published port, same container hardening plus a memory limit | SSRF; a compromised or runaway model container |
 
-### Planned, by stage
+### In place (Stage 4)
 
-| Stage | Feature | Threats to design for |
+| Area | Control | Threat it addresses |
 |---|---|---|
-| 4 | Frontend | XSS, token storage in the browser, CSP for the web app |
+| XSS | Data from the API is written with `textContent` only: no `innerHTML`, `eval` or inline code; CI fails if any appears | Stored or reflected XSS through campaign titles, usernames or error messages |
+| XSS | CSP `default-src 'none'`, scripts and styles from the page's own origin only, `connect-src` limited to the API's origin, `base-uri 'none'`, `form-action 'none'` | An injected script running, loading code or sending data elsewhere |
+| Tokens | The access token lives in a JavaScript variable only: never in `localStorage`, `sessionStorage` or a cookie (tested); a reload signs the user out; a 401 drops it | A token read from storage by injected script or a shared computer; CSRF (no cookie is ever sent) |
+| Links | A terms link is made only for an `https:` URL, opened with `rel="noopener noreferrer"` | `javascript:` links (on top of the database check); the bank's page controlling ours through `window.opener`; leaking the page address |
+| Money | Amounts shown from the decimal strings the API sends, never through floats | Rounding errors in the advice shown |
+| HTTP | `frame-ancestors 'none'` and `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, `Cross-Origin-Opener-Policy`, `Permissions-Policy`, `no-store`; GET and HEAD only; `Server` without a version (checked in CI) | Clickjacking, MIME sniffing, fingerprinting, cached personal data |
+| Containers | nginx as UID 101 with a read-only root filesystem, `cap_drop: ALL`, `no-new-privileges`; the files owned by root; the day's Alpine security updates installed at every build, scanned by Grype in CI | A compromised web server changing the page or escalating; known CVEs in the base image |
 
 ### Known limitations
 
@@ -350,6 +362,12 @@ they all share one limit.
   (four checked fields, shown back as `understood`), not whether the model is fooled.
 - **Ollama does not document that it enforces `enum` in the schema.** Catalog names are
   therefore checked again in code; the schema only guides the model.
+- **A reload signs the user out.** The price of keeping the token out of storage. An HttpOnly,
+  `SameSite=Strict` cookie set by the API would survive reloads and hide the token from
+  scripts, but needs CSRF protection and a same-site deployment: future work.
+- **Lists do not sort by Turkish rules.** The database orders names by its collation:
+  "İş Bankası" comes after "Yapı Kredi", and "adL" after "Sportive".
+- **Error messages from the API are in English** while the page is in Turkish.
 - **Left out on purpose:** app-only extras ("+50 TL with BonusFlaş"), "first purchase only" and
   "once per day" rules. Every offer links to its full terms.
 
