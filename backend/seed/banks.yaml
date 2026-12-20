@@ -24,6 +24,12 @@
     - Bankamatik Kartı
     - Maxipara
 
+# Vakıfbank, Albaraka and Anadolubank also issue Worldcards; only Yapı Kredi's own are here.
+- name: Yapı Kredi
+  cards:
+    - World
+    - World Eko
+
 - name: Akbank
   cards:
     - Axess

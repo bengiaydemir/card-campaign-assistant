@@ -169,6 +169,20 @@
   cards: {all_except: [Bankamatik Kartı, Maxipara]}
   source_url: https://www.maximum.com.tr/kampanyalar/hepsiburadada-pesin-fiyatina-6-taksit-firsati
 
+# ------------------------------------------------------------------ Yapı Kredi
+
+# Installments only, no minimum, all year. Mudo, Mudo Home, Mudo Concept and mudo.com.tr.
+- bank: Yapı Kredi
+  title: "Mudo'da peşin fiyatına 8 aya varan taksit!"
+  merchant: Mudo
+  installments: 8
+  channel: any                # Mudo stores and mudo.com.tr
+  starts_at: 2026-01-01
+  ends_at: 2026-12-31
+  requires_enrollment: false  # no sign-up on the page
+  cards: {all_except: [World Eko]}
+  source_url: https://www.worldcard.com.tr/kampanyalar/mudoda-pesin-fiyatina-8-aya-varan-taksit
+
 # ------------------------------------------------------------------ Akbank
 
 - bank: Akbank
