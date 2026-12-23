@@ -143,7 +143,7 @@ jobs:
   docker:
     name: Docker build, scan & smoke test
     runs-on: ubuntu-latest
-    needs: [lint, security, test]
+    needs: [lint, security, test, java]
     defaults:
       run:
         working-directory: .
@@ -200,8 +200,29 @@ jobs:
           severity-cutoff: high
           only-fixed: true
           output-format: table
+      - name: Build Java image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: backend-java
+          target: runtime
+          tags: card-campaign-assistant-java:latest
+          load: true
+          push: false
+          cache-from: type=gha,scope=java
+          cache-to: type=gha,mode=max,scope=java
+          # runtime installs the day's Alpine security updates: never from cache. build may
+          # stay cached: only the extracted jar layers are copied out of it.
+          no-cache-filters: runtime
+      - name: Scan Java image for vulnerabilities (Grype)
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: card-campaign-assistant-java:latest
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
       - name: Start the production-like stack
-        run: docker compose -f compose.yaml up -d --no-build --wait
+        run: docker compose -f compose.yaml --profile java up -d --no-build --wait
       - name: Smoke test
         run: |
           curl -fsS http://localhost:8000/health/ready
@@ -217,9 +238,27 @@ jobs:
           ! echo "$web" | grep -qiE '^server:.*[0-9]'
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:3000/)" = 405
           curl -fsS http://localhost:3000/config.json | grep -q '"apiOrigin"'
+
+          # The Java service: healthy, the same headers, no server name.
+          curl -fsS http://localhost:8081/actuator/health | grep -q '"status":"UP"'
+          java=$(curl -fsS -D - -o /dev/null http://localhost:8081/actuator/health)
+          echo "$java" | grep -qi '^x-content-type-options: nosniff'
+          echo "$java" | grep -qi "^content-security-policy: default-src 'none'"
+          ! echo "$java" | grep -qi '^server:'
+          # It serves the catalog byte for byte as the Python API does.
+          for path in categories merchants cards; do
+            cmp <(curl -fsS "http://localhost:8000/api/v1/$path") \
+                <(curl -fsS "http://localhost:8081/api/v1/$path")
+          done
+          # An unknown merchant is a 422 in the Python error shape.
+          body='{"amount":"100","channel":"online","merchant_id":999999999,"card_ids":[1]}'
+          status=$(curl -s -o java-error.json -w '%{http_code}' -H 'Content-Type: application/json' \
+            -d "$body" http://localhost:8081/api/v1/recommendations)
+          test "$status" = 422
+          grep -q '"unknown_merchant"' java-error.json
       - name: Logs on failure
         if: failure()
-        run: docker compose -f compose.yaml logs
+        run: docker compose -f compose.yaml --profile java logs
       - name: Tear down
         if: always()
-        run: docker compose -f compose.yaml down -v
+        run: docker compose -f compose.yaml --profile java down -v
