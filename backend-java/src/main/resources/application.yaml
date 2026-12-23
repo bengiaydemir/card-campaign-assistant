@@ -1,0 +1,35 @@
+# Every value that differs between environments comes from an environment variable, with
+# the same names as the Python app (DB_HOST, DB_NAME, ...).
+spring:
+  application:
+    name: card-campaign-java
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:campaigns}
+    username: ${DB_READER_USER:campaigns_reader}
+    # No default: without the reader's password the service does not start.
+    password: ${DB_READER_PASSWORD}
+    hikari:
+      # The third line of defence after the role's SELECT-only grants and its read-only
+      # sessions: the driver marks every connection read-only too.
+      read-only: true
+      maximum-pool-size: 5
+  jpa:
+    # The schema belongs to Alembic: Hibernate only checks that the entities match it, and
+    # refuses to start if they do not. It never creates or changes a table.
+    hibernate:
+      ddl-auto: validate
+    # No lazy loading from controllers: every query runs inside the service layer.
+    open-in-view: false
+
+server:
+  port: ${JAVA_API_PORT:8081}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      # Up or down only: no database version, disk space or other details for an attacker.
+      show-details: never
