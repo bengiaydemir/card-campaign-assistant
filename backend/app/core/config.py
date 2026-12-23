@@ -114,6 +114,13 @@ class Settings(BaseSettings):
                 raise ValueError(f"CORS origin must be an explicit http(s) origin: {origin!r}")
         return origins
 
+    @field_validator("db_reader_password", mode="before")
+    @classmethod
+    def _empty_reader_password_is_none(cls, value: object) -> object:
+        # Compose passes an unset optional variable as "": that must mean "no reader role",
+        # never a reader role with an empty password.
+        return None if value == "" else value
+
     @model_validator(mode="after")
     def _distinct_roles(self) -> "Settings":
         # Reusing one role for two purposes would silently undo the privilege separation.
