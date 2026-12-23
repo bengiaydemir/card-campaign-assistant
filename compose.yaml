@@ -1,8 +1,10 @@
 # Base (production-like) definition.
 #   Development:  docker compose up                 (also loads compose.override.yaml)
 #   Prod-like:    docker compose -f compose.yaml up  (immutable images, no bind mounts)
+#   Java service: add --profile java                  (read-only API on port 8081)
 #
 # Startup: db (healthy) -> db-init (roles, databases) -> migrate (schema) -> api + worker
+# (and api-java with its profile)
 name: card-campaign-assistant
 
 # Container hardening shared by every service (defense in depth: if the app is compromised,
@@ -30,6 +32,8 @@ x-backend-env: &backend-env
 x-migrator-env: &migrator-env
   DB_MIGRATOR_USER: ${DB_MIGRATOR_USER:-campaigns_migrator}
   DB_MIGRATOR_PASSWORD: ${DB_MIGRATOR_PASSWORD:?DB_MIGRATOR_PASSWORD is not set - copy .env.example to .env}
+  # The name only: the migration job grants the reader its tables, and needs no password.
+  DB_READER_USER: ${DB_READER_USER:-campaigns_reader}
 
 x-backend: &backend
   <<: *hardening
@@ -89,6 +93,8 @@ services:
       <<: [*backend-env, *migrator-env]
       DB_ADMIN_USER: ${DB_ADMIN_USER:-postgres}
       DB_ADMIN_PASSWORD: ${DB_ADMIN_PASSWORD:?DB_ADMIN_PASSWORD is not set - copy .env.example to .env}
+      # Optional: empty means no reader role (the Java service then cannot connect).
+      DB_READER_PASSWORD: ${DB_READER_PASSWORD:-}
     depends_on:
       db:
         condition: service_healthy
@@ -171,6 +177,37 @@ services:
       timeout: 5s
       start_period: 5s
       retries: 3
+    restart: unless-stopped
+
+  # Optional read-only Java service (backend-java): the catalog and recommendations from the
+  # same database, computed by the Java engine. Started only with its profile:
+  #   docker compose --profile java up -d
+  # It gets the reader role only: SELECT on the catalog and campaign tables, nothing else.
+  api-java:
+    <<: *hardening
+    profiles: ["java"]
+    build:
+      context: ./backend-java
+    image: card-campaign-assistant-java:latest
+    cap_drop:
+      - ALL
+    # Immutable: Tomcat's work files go to /tmp, in memory and non-executable.
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    # The JVM sizes its heap from this (MaxRAMPercentage in the Dockerfile).
+    mem_limit: ${JAVA_MEM_LIMIT:-512m}
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-campaigns}
+      DB_READER_USER: ${DB_READER_USER:-campaigns_reader}
+      DB_READER_PASSWORD: ${DB_READER_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${JAVA_API_PORT:-8081}:8081"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   # Optional local model for free-text purchases, started only with its profile:

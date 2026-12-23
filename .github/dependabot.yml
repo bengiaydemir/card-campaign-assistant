@@ -40,6 +40,13 @@ updates:
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   - package-ecosystem: docker
+    directory: /backend-java
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: docker
     directory: /frontend
     schedule:
       interval: weekly
