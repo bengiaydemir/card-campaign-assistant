@@ -10,6 +10,9 @@ Privilege model, per database:
 * The **app** role can connect and use the schema, and gets SELECT/INSERT/UPDATE/DELETE on
   tables the migrator creates (default privileges). It cannot create, alter or drop
   objects, is not a superuser, and has statement timeouts against runaway queries.
+* The **reader** role, only when ``DB_READER_PASSWORD`` is set, can connect and SELECT from
+  tables, nothing else; its sessions are read-only by default as well. The Java service in
+  ``backend-java`` uses it.
 * ``PUBLIC`` (every other role) gets nothing: no CONNECT, no schema access.
 
 Re-running is safe and re-syncs passwords and grants with the current settings, so
@@ -34,6 +37,8 @@ APP_ROLE_SETTINGS = {
     "statement_timeout": "15s",
     "idle_in_transaction_session_timeout": "60s",
 }
+# The reader's sessions are read-only as well: a second line behind its SELECT-only grants.
+READER_ROLE_SETTINGS = {**APP_ROLE_SETTINGS, "default_transaction_read_only": "on"}
 
 
 def quote_ident(name: str) -> str:
@@ -73,7 +78,9 @@ async def ensure_database(conn: asyncpg.Connection, name: str, owner: str) -> No
         logger.info("Database %s created, owner %s", name, owner)
 
 
-async def apply_grants(conn: asyncpg.Connection, db: str, migrator: str, app: str) -> None:
+async def apply_grants(
+    conn: asyncpg.Connection, db: str, migrator: str, app: str, reader: str | None = None
+) -> None:
     """Run while connected to ``db`` (schema-level grants are per database)."""
     db_q, mig, app_q = quote_ident(db), quote_ident(migrator), quote_ident(app)
     statements = [
@@ -91,12 +98,23 @@ async def apply_grants(conn: asyncpg.Connection, db: str, migrator: str, app: st
         f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {app_q}",
         f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {app_q}",
     ]
+    if reader is not None:
+        reader_q = quote_ident(reader)
+        statements += [
+            f"GRANT CONNECT ON DATABASE {db_q} TO {reader_q}",
+            f"GRANT USAGE ON SCHEMA public TO {reader_q}",
+            f"ALTER DEFAULT PRIVILEGES FOR ROLE {mig} IN SCHEMA public "
+            f"GRANT SELECT ON TABLES TO {reader_q}",
+            f"GRANT SELECT ON ALL TABLES IN SCHEMA public TO {reader_q}",
+        ]
     async with conn.transaction():
         for statement in statements:
             await conn.execute(statement)
         # The app has no business changing which migration the schema is at.
         if await conn.fetchval("SELECT to_regclass('public.alembic_version') IS NOT NULL"):
             await conn.execute(f"REVOKE ALL ON public.alembic_version FROM {app_q}")
+            if reader is not None:
+                await conn.execute(f"REVOKE ALL ON public.alembic_version FROM {reader_q}")
 
 
 def default_databases(settings: Settings) -> list[str]:
@@ -113,6 +131,11 @@ async def provision(
         raise MissingCredentialsError("DB_MIGRATOR_PASSWORD is required for provisioning")
     migrator = Role(settings.db_migrator_user, settings.db_migrator_password.get_secret_value())
     app = Role(settings.db_app_user, settings.db_app_password.get_secret_value())
+    reader = (
+        Role(settings.db_reader_user, settings.db_reader_password.get_secret_value())
+        if settings.db_reader_password is not None
+        else None
+    )
     if databases is None:
         databases = default_databases(settings)
 
@@ -128,11 +151,15 @@ async def provision(
 
     conn = await connect("postgres")  # maintenance database, always present
     try:
-        for role in (migrator, app):
+        for role in (migrator, app) if reader is None else (migrator, app, reader):
             await ensure_role(conn, role)
         app_role = quote_ident(app.name)
         for name, value in APP_ROLE_SETTINGS.items():
             await conn.execute(f"ALTER ROLE {app_role} SET {name} = {quote_literal(value)}")
+        if reader is not None:
+            reader_role = quote_ident(reader.name)
+            for name, value in READER_ROLE_SETTINGS.items():
+                await conn.execute(f"ALTER ROLE {reader_role} SET {name} = {quote_literal(value)}")
         for db in databases:
             await ensure_database(conn, db, owner=migrator.name)
     finally:
@@ -141,7 +168,13 @@ async def provision(
     for db in databases:
         conn = await connect(db)
         try:
-            await apply_grants(conn, db, migrator=migrator.name, app=app.name)
+            await apply_grants(
+                conn,
+                db,
+                migrator=migrator.name,
+                app=app.name,
+                reader=None if reader is None else reader.name,
+            )
             logger.info("Grants applied on %s", db)
         finally:
             await conn.close()

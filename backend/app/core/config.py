@@ -4,11 +4,12 @@ Every value can be overridden by an env var with the same name in upper case,
 e.g. ``DB_HOST``. A local ``.env`` file is read for convenience in development;
 secrets never live in code or in the repository.
 
-Database access is split into three roles (least privilege), each with its own credentials:
+Database access is split into roles (least privilege), each with its own credentials:
 
 * **app**      (``DB_APP_*``)      used by the API and worker: data access only (DML).
 * **migrator** (``DB_MIGRATOR_*``) owns the schema, used only by Alembic: DDL.
-* **admin**    (``DB_ADMIN_*``)    superuser, used only to provision the two roles above.
+* **reader**   (``DB_READER_*``)   optional, read-only: the Java service in backend-java.
+* **admin**    (``DB_ADMIN_*``)    superuser, used only to provision the roles above.
 
 A process receives only the credentials it needs: the API container never sees the migrator
 or admin password, so an SQL injection cannot change the schema or escape the database.
@@ -28,6 +29,7 @@ KNOWN_WEAK_PASSWORDS = frozenset(
         "change-me-app-local-only",
         "change-me-migrator-local-only",
         "change-me-admin-local-only",
+        "change-me-reader-local-only",
         "ci-password",
         "postgres",
         "change-me-jwt-local-only-at-least-32-bytes",
@@ -69,6 +71,9 @@ class Settings(BaseSettings):
     db_migrator_password: SecretStr | None = None
     db_admin_user: str = "postgres"
     db_admin_password: SecretStr | None = None
+    # Optional: without a password, provisioning creates no reader role at all.
+    db_reader_user: str = "campaigns_reader"
+    db_reader_password: SecretStr | None = None
 
     # --- Access tokens
     # Signs and verifies the JWTs (HS256): whoever knows it can mint a token for any user.
@@ -112,9 +117,11 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _distinct_roles(self) -> "Settings":
         # Reusing one role for two purposes would silently undo the privilege separation.
-        roles = [self.db_app_user, self.db_migrator_user, self.db_admin_user]
+        roles = [self.db_app_user, self.db_migrator_user, self.db_admin_user, self.db_reader_user]
         if len(set(roles)) != len(roles):
-            raise ValueError("DB_APP_USER, DB_MIGRATOR_USER and DB_ADMIN_USER must differ")
+            raise ValueError(
+                "DB_APP_USER, DB_MIGRATOR_USER, DB_ADMIN_USER and DB_READER_USER must differ"
+            )
         return self
 
     @model_validator(mode="after")
@@ -126,6 +133,7 @@ class Settings(BaseSettings):
             "DB_APP_PASSWORD": self.db_app_password,
             "DB_MIGRATOR_PASSWORD": self.db_migrator_password,
             "DB_ADMIN_PASSWORD": self.db_admin_password,
+            "DB_READER_PASSWORD": self.db_reader_password,
         }
         for name, secret in secrets.items():
             if secret is None:
