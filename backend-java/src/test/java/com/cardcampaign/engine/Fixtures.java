@@ -93,6 +93,12 @@ final class Fixtures {
             return this;
         }
 
+        /** A minimum added up over the campaign ("toplamda"). */
+        CampaignBuilder cumulativeMinSpend(BigDecimal amount) {
+            minSpend = new MinSpend(amount, false);
+            return this;
+        }
+
         CampaignRule build() {
             return new CampaignRule(id, bank, title, merchantId, categoryId, reward, minSpend,
                     maxReward, channel, startsAt, endsAt, requiresEnrollment, sourceUrl, cardIds,
