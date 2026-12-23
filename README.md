@@ -371,3 +371,16 @@ they all share one limit.
 - **Error messages from the API are in English** while the page is in Turkish.
 - **Left out on purpose:** app-only extras ("+50 TL with BonusFlaş"), "first purchase only" and
   "once per day" rules. Every offer links to its full terms.
+
+## Disclaimer
+
+This is an independent personal project. It is not affiliated with, endorsed by or sponsored
+by any bank, card program or merchant named in it; their names and trademarks belong to
+their owners. Campaign data in `backend/seed/` was read by hand from the banks' public
+campaign pages (each campaign links to its source), may be out of date, and is not financial
+advice: check the bank's own terms before you buy.
+
+## License
+
+[MIT](LICENSE). The seed data is factual campaign information from the banks' public pages
+and stays subject to their terms.
