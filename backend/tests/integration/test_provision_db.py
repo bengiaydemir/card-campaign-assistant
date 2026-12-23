@@ -8,7 +8,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.core.config import Settings
-from app.db.provision import provision
+from app.db.provision import READER_TABLES, provision, quote_ident
 
 pytestmark = pytest.mark.integration
 
@@ -69,8 +69,41 @@ async def reader(test_settings: Settings, admin_password: str) -> AsyncIterator[
         await conn.close()
 
 
-async def test_reader_can_read_tables(reader: asyncpg.Connection) -> None:
-    assert await reader.fetchval("SELECT count(*) FROM categories") >= 0
+@pytest.mark.parametrize("table", READER_TABLES)
+async def test_reader_can_read_the_catalog_and_campaigns(
+    reader: asyncpg.Connection, table: str
+) -> None:
+    # Table names come from READER_TABLES and literals here, never from input.
+    assert await reader.fetchval(f"SELECT count(*) FROM {quote_ident(table)}") >= 0  # noqa: S608
+
+
+@pytest.mark.parametrize("table", ["users", "user_cards", "alembic_version"])
+async def test_reader_cannot_see_users_wallets_or_migrations(
+    reader: asyncpg.Connection, table: str
+) -> None:
+    with pytest.raises(asyncpg.InsufficientPrivilegeError):
+        await reader.fetch(f"SELECT * FROM {quote_ident(table)}")  # noqa: S608
+
+
+async def test_reader_cannot_read_a_table_added_later(
+    test_settings: Settings, reader: asyncpg.Connection
+) -> None:
+    # No default privileges: a new table is private until it joins READER_TABLES.
+    assert test_settings.db_migrator_password is not None
+    migrator = await asyncpg.connect(
+        host=test_settings.db_host,
+        port=test_settings.db_port,
+        user=test_settings.db_migrator_user,
+        password=test_settings.db_migrator_password.get_secret_value(),
+        database=test_settings.db_name,
+    )
+    try:
+        await migrator.execute("CREATE TABLE reader_probe (id int)")
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await reader.fetch("SELECT * FROM reader_probe")
+    finally:
+        await migrator.execute("DROP TABLE IF EXISTS reader_probe")
+        await migrator.close()
 
 
 @pytest.mark.parametrize(
@@ -80,10 +113,9 @@ async def test_reader_can_read_tables(reader: asyncpg.Connection) -> None:
         "UPDATE categories SET name = name",
         "DELETE FROM categories",
         "CREATE TABLE should_not_exist (id int)",
-        "SELECT * FROM alembic_version",
     ],
 )
-async def test_reader_cannot_write_change_the_schema_or_see_migrations(
+async def test_reader_cannot_write_or_change_the_schema(
     reader: asyncpg.Connection, statement: str
 ) -> None:
     # The session is read-only too, so a write may fail on either line of defence.

@@ -4,7 +4,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.core.config import MissingCredentialsError, Settings
-from app.db.provision import _admin_password, quote_ident, quote_literal
+from app.db.provision import _admin_password, quote_ident, quote_literal, reader_grants
 
 
 @pytest.mark.parametrize(
@@ -46,3 +46,12 @@ def test_admin_password_is_required_without_a_terminal(monkeypatch: pytest.Monke
 
     with pytest.raises(MissingCredentialsError):
         _admin_password(settings)
+
+
+def test_reader_grants_only_listed_tables_that_exist() -> None:
+    statements = reader_grants("campaigns_reader", {"campaigns", "users", "banks"})
+
+    assert statements == [
+        'GRANT SELECT ON "banks" TO "campaigns_reader"',
+        'GRANT SELECT ON "campaigns" TO "campaigns_reader"',
+    ]

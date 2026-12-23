@@ -9,7 +9,7 @@ from alembic import context
 from app import models  # noqa: F401  # registers all models on Base.metadata
 from app.core.config import get_settings
 from app.db.base import Base
-from app.db.provision import quote_ident
+from app.db.provision import quote_ident, reader_grants
 
 config = context.config
 if config.config_file_name is not None:
@@ -39,8 +39,20 @@ def do_run_migrations(connection: Connection) -> None:
         context.run_migrations()
         # Tables created by the migrator get DML for the app role via default privileges
         # (see app/db/provision.py); the migration bookkeeping table is the exception.
-        app_role = quote_ident(get_settings().db_app_user)
+        settings = get_settings()
+        app_role = quote_ident(settings.db_app_user)
         connection.execute(text(f"REVOKE ALL ON alembic_version FROM {app_role}"))
+        # The optional reader gets SELECT on its allowlist only, and only tables the migrator
+        # owns can be granted here: provisioning ran before these tables existed.
+        reader = settings.db_reader_user
+        if connection.execute(
+            text("SELECT 1 FROM pg_roles WHERE rolname = :name"), {"name": reader}
+        ).scalar():
+            tables = connection.execute(
+                text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+            ).scalars()
+            for statement in reader_grants(reader, set(tables)):
+                connection.execute(text(statement))
 
 
 def target_database() -> str:
