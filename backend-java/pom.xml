@@ -24,6 +24,12 @@
 
     <properties>
         <java.version>25</java.version>
+        <!--
+            Boot 4.2.0 manages Tomcat 11.0.27, which has fixed Critical and
+            High CVEs (found by Grype). 11.0.30 is the version Boot 4.2.1
+            manages; drop this override once the parent is 4.2.1 or later.
+        -->
+        <tomcat.version>11.0.30</tomcat.version>
     </properties>
 
     <dependencies>
