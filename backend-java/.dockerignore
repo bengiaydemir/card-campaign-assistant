@@ -1,0 +1,6 @@
+# Keep the build context small and never send local artifacts to the image.
+target/
+.env
+.env.*
+Dockerfile
+.dockerignore
