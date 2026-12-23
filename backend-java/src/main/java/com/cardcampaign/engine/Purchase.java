@@ -25,4 +25,9 @@ public record Purchase(
             throw new IllegalArgumentException("a purchase happens either online or in a store");
         }
     }
+
+    /** The same purchase for another amount: what a near miss would earn. */
+    public Purchase withAmount(BigDecimal newAmount) {
+        return new Purchase(newAmount, on, channel, categoryId, merchantId);
+    }
 }
