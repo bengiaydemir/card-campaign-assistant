@@ -77,9 +77,14 @@ def test_migrator_url_requires_its_password() -> None:
         make_settings().migrator_database_url()
 
 
-def test_roles_must_be_distinct() -> None:
+@pytest.mark.parametrize("field", ["db_app_user", "db_reader_user"])
+def test_roles_must_be_distinct(field: str) -> None:
     with pytest.raises(ValidationError, match="must differ"):
-        make_settings(db_app_user="campaigns_migrator")
+        make_settings(**{field: "campaigns_migrator"})
+
+
+def test_reader_role_is_optional() -> None:
+    assert make_settings().db_reader_password is None
 
 
 def test_passwords_are_hidden_in_repr() -> None:
@@ -117,6 +122,7 @@ def test_cors_rejects_wildcards_and_non_http_origins(origin: str) -> None:
         ("db_app_password", "DB_APP_PASSWORD"),
         ("db_migrator_password", "DB_MIGRATOR_PASSWORD"),
         ("db_admin_password", "DB_ADMIN_PASSWORD"),
+        ("db_reader_password", "DB_READER_PASSWORD"),
     ],
 )
 def test_production_rejects_weak_or_placeholder_passwords(
