@@ -25,6 +25,8 @@ repos:
       - id: detect-private-key
       - id: mixed-line-ending
         args: [--fix=lf]
+        # Windows batch files (mvnw.cmd) stay CRLF, as .gitattributes checks them out.
+        exclude: \.cmd$
 
   - repo: local
     hooks:
