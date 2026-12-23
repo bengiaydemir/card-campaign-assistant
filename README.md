@@ -1,11 +1,41 @@
 # Card Campaign Assistant
 
+[![CI](https://github.com/bengiaydemir/card-campaign-assistant/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/bengiaydemir/card-campaign-assistant/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Turkish banks run a large number of credit card campaigns, and keeping track of them is hard.
 This app looks at the cards a user owns and recommends the **most rewarding merchant + card
 combination** for a purchase.
 
 > *"FLO'dan 3.000 TL'lik ayakkabı alacağım."* (I'll buy shoes at FLO for 3,000 TL.)
 > → **FLO + İş Bankası Maximum:** 300 TL in MaxiPuan points (min. spend 2,500 TL, valid until 31 December)
+
+| Ask by form or in a sentence | Get the best card first, and what a little more spending unlocks |
+|---|---|
+| ![The search page: a form and a free-text box with "Amazon'dan 2.500 TL'lik kulaklık"](docs/images/search.png) | ![Results: 2 interest-free installments with İş Bankası Maximum online, 3 installments for 500 TL more, nothing in store](docs/images/results.png) |
+
+![The wallet: the cards the user carries, each with a remove button](docs/images/wallet.png)
+
+*The page is in Turkish, like the campaigns it compares. Recommendations use only the cards in
+the user's wallet.*
+
+## Highlights
+
+- **A real rules engine:** discounts, points and cashback, interest-free installments, minimum
+  spend, reward caps, tiered rewards and "spend a little more" suggestions, calculated in kuruş
+  on real campaigns from four Turkish banks.
+- **Free text with a local LLM:** an optional Ollama model, or a rule-based parser, turns a
+  sentence into a purchase. Its answer is untrusted: checked against the catalog and grounded
+  in the text, so a prompt injection cannot reach past four validated fields.
+- **Secure by design:** a STRIDE [threat model](docs/threat-model.md), three least-privilege
+  database roles, Argon2id passwords, short-lived JWTs, rate limiting, a strict CSP and an
+  audit log.
+- **Tested and scanned on every push:** pytest (500+ tests, 97% coverage, integration tests
+  against PostgreSQL), mypy strict and Ruff, plus gitleaks, pip-audit, Grype and zizmor.
+- **Runs with one command:** multi-stage, non-root Docker images; Compose with one-shot
+  provisioning and migration services; also runs without Docker.
+
+## How it works
 
 1. Optionally, a local LLM turns a free-text request into structured data (amount, merchant or category, channel); a form does the same without it.
 2. Active campaigns on the user's cards are matched against those merchants and categories.
