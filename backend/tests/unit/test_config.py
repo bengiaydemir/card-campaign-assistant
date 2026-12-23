@@ -87,6 +87,13 @@ def test_reader_role_is_optional() -> None:
     assert make_settings().db_reader_password is None
 
 
+def test_empty_reader_password_means_no_reader(monkeypatch: pytest.MonkeyPatch) -> None:
+    # What compose passes for an unset ${DB_READER_PASSWORD:-}.
+    monkeypatch.setenv("DB_READER_PASSWORD", "")
+
+    assert make_settings().db_reader_password is None
+
+
 def test_passwords_are_hidden_in_repr() -> None:
     settings = make_settings(
         db_app_password=SecretStr("app-secret"),
