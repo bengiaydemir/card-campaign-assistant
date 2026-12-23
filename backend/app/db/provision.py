@@ -11,8 +11,9 @@ Privilege model, per database:
   tables the migrator creates (default privileges). It cannot create, alter or drop
   objects, is not a superuser, and has statement timeouts against runaway queries.
 * The **reader** role, only when ``DB_READER_PASSWORD`` is set, can connect and SELECT from
-  tables, nothing else; its sessions are read-only by default as well. The Java service in
-  ``backend-java`` uses it.
+  the catalog and campaign tables in ``READER_TABLES``, nothing else: not the users, not
+  their wallets, not a table added later. Its sessions are read-only by default as well.
+  The Java service in ``backend-java`` uses it.
 * ``PUBLIC`` (every other role) gets nothing: no CONNECT, no schema access.
 
 Re-running is safe and re-syncs passwords and grants with the current settings, so
@@ -39,6 +40,31 @@ APP_ROLE_SETTINGS = {
 }
 # The reader's sessions are read-only as well: a second line behind its SELECT-only grants.
 READER_ROLE_SETTINGS = {**APP_ROLE_SETTINGS, "default_transaction_read_only": "on"}
+
+# What the reader may SELECT: an allowlist, not "all tables". users and user_cards stay out
+# (password hashes, who carries which card), and a table added later stays out until it is
+# listed here on purpose.
+READER_TABLES = (
+    "banks",
+    "cards",
+    "categories",
+    "merchants",
+    "campaigns",
+    "campaign_cards",
+    "campaign_tiers",
+)
+
+
+def reader_grants(reader: str, existing_tables: set[str]) -> list[str]:
+    """GRANT statements for the reader's tables that exist. Shared with alembic/env.py:
+    provisioning runs before the first migration, when the tables do not exist yet, so the
+    migration job grants them again right after creating them."""
+    reader_q = quote_ident(reader)
+    return [
+        f"GRANT SELECT ON {quote_ident(table)} TO {reader_q}"
+        for table in READER_TABLES
+        if table in existing_tables
+    ]
 
 
 def quote_ident(name: str) -> str:
@@ -103,9 +129,10 @@ async def apply_grants(
         statements += [
             f"GRANT CONNECT ON DATABASE {db_q} TO {reader_q}",
             f"GRANT USAGE ON SCHEMA public TO {reader_q}",
+            # Reset first, so a grant made by hand (or by an older version) does not survive.
+            f"REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {reader_q}",
             f"ALTER DEFAULT PRIVILEGES FOR ROLE {mig} IN SCHEMA public "
-            f"GRANT SELECT ON TABLES TO {reader_q}",
-            f"GRANT SELECT ON ALL TABLES IN SCHEMA public TO {reader_q}",
+            f"REVOKE ALL ON TABLES FROM {reader_q}",
         ]
     async with conn.transaction():
         for statement in statements:
@@ -113,8 +140,10 @@ async def apply_grants(
         # The app has no business changing which migration the schema is at.
         if await conn.fetchval("SELECT to_regclass('public.alembic_version') IS NOT NULL"):
             await conn.execute(f"REVOKE ALL ON public.alembic_version FROM {app_q}")
-            if reader is not None:
-                await conn.execute(f"REVOKE ALL ON public.alembic_version FROM {reader_q}")
+        if reader is not None:
+            rows = await conn.fetch("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+            for statement in reader_grants(reader, {row["tablename"] for row in rows}):
+                await conn.execute(statement)
 
 
 def default_databases(settings: Settings) -> list[str]:
