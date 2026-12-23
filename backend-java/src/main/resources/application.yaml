@@ -13,6 +13,10 @@ spring:
       # sessions: the driver marks every connection read-only too.
       read-only: true
       maximum-pool-size: 5
+      data-source-properties:
+        # By default the driver honours read-only only inside a transaction; "always" makes
+        # the server reject writes in autocommit mode as well.
+        readOnlyMode: always
   jpa:
     # The schema belongs to Alembic: Hibernate only checks that the entities match it, and
     # refuses to start if they do not. It never creates or changes a table.
@@ -20,6 +24,10 @@ spring:
       ddl-auto: validate
     # No lazy loading from controllers: every query runs inside the service layer.
     open-in-view: false
+
+  jackson:
+    # The same JSON as the Python API: category_id, near_misses, ...
+    property-naming-strategy: SNAKE_CASE
 
 server:
   port: ${JAVA_API_PORT:8081}

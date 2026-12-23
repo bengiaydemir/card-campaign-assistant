@@ -1,6 +1,7 @@
 package com.cardcampaign;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -10,6 +11,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
 @SpringBootTest(properties = "DB_READER_PASSWORD=unused-the-container-sets-it")
@@ -54,5 +57,16 @@ class ApplicationTest {
         try (Connection connection = dataSource.getConnection()) {
             assertThat(connection.isReadOnly()).isTrue();
         }
+    }
+
+    @Test
+    void serverRejectsWritesEvenInAutocommit() {
+        // In the tests the app connects as the container's superuser, so the grants do not
+        // stop this write: only the driver's readOnlyMode=always does.
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO categories (name) VALUES ('nope')"))
+                .isInstanceOf(DataAccessException.class)
+                .hasMessageContaining("read-only transaction");
     }
 }

@@ -37,6 +37,13 @@ jobs:
       - run: uv run ruff check --output-format=github .
       - run: uv run ruff format --check .
       - run: uv run mypy app tests alembic/env.py
+      # The Java tests build their database from this file: it must be the migrations as
+      # they are now. Regenerate it with the command in backend-java/README.md.
+      - name: Java test schema matches the migrations
+        run: |
+          uv run alembic upgrade head --sql 2>/dev/null | tr -d '\r' \
+            | diff -u ../backend-java/src/test/resources/schema.sql - \
+            || { echo "::error::backend-java/src/test/resources/schema.sql is out of date"; exit 1; }
       # The frontend writes API data with textContent only, and the CSP allows no inline
       # code. A grep is crude, but it keeps either rule from being broken by accident.
       - name: Frontend has no HTML sinks, eval or inline code

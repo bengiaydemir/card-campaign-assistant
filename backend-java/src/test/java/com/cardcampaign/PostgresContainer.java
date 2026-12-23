@@ -9,6 +9,9 @@ import org.testcontainers.utility.DockerImageName;
 /**
  * A real PostgreSQL for the integration tests, the same image and digest as compose.yaml.
  * {@code @ServiceConnection} points the datasource at it, in place of application.yaml.
+ *
+ * <p>On start it runs schema.sql, the Alembic migrations as SQL (CI checks it is current),
+ * then test-data.sql.
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class PostgresContainer {
@@ -20,6 +23,6 @@ public class PostgresContainer {
     @Bean
     @ServiceConnection
     PostgreSQLContainer postgres() {
-        return new PostgreSQLContainer(IMAGE);
+        return new PostgreSQLContainer(IMAGE).withInitScripts("schema.sql", "test-data.sql");
     }
 }
