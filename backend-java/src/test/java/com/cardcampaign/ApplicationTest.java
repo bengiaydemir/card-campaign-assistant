@@ -47,6 +47,20 @@ class ApplicationTest {
     }
 
     @Test
+    void securityHeadersOnEveryResponseAndNoServerName() {
+        for (String uri : new String[] {"/actuator/health", "/no-such-page"}) {
+            var result = mvc.get().uri(uri).exchange();
+            assertThat(result).headers()
+                    .hasValue("X-Content-Type-Options", "nosniff")
+                    .hasValue("X-Frame-Options", "DENY")
+                    .hasValue("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+                    .hasValue("Referrer-Policy", "no-referrer")
+                    .hasValue("Cache-Control", "no-store")
+                    .doesNotContainHeader("Server");
+        }
+    }
+
+    @Test
     void onlyHealthIsExposed() {
         assertThat(mvc.get().uri("/actuator/env")).hasStatus(404);
         assertThat(mvc.get().uri("/actuator/beans")).hasStatus(404);
