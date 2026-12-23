@@ -13,7 +13,9 @@ PostgreSQL database as the Python app in [`backend/`](../backend).
 The service connects as `campaigns_reader`, a role the Python provisioning creates only when
 `DB_READER_PASSWORD` is set. Three layers stop a write:
 
-1. The role can only `SELECT` (integration tests in `backend/tests/integration/test_provision_db.py`).
+1. The role can only `SELECT`, and only from the catalog and campaign tables: not `users`,
+   not `user_cards`, not a table added later (integration tests in
+   `backend/tests/integration/test_provision_db.py`).
 2. The role's sessions are read-only by default.
 3. The connection pool marks every connection read-only, and the driver enforces it even in
    autocommit mode (`readOnlyMode=always`).

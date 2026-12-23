@@ -24,10 +24,18 @@ spring:
       ddl-auto: validate
     # No lazy loading from controllers: every query runs inside the service layer.
     open-in-view: false
+    properties:
+      hibernate:
+        # A campaign's cards and tiers load in one query per kind for the whole result, not
+        # one per campaign (the N+1 problem): three queries in all, as in the Python app.
+        default_batch_fetch_size: 100
 
   jackson:
     # The same JSON as the Python API: category_id, near_misses, ...
     property-naming-strategy: SNAKE_CASE
+    deserialization:
+      # A typo in a field name is an error, not a silently ignored filter.
+      fail-on-unknown-properties: true
 
 server:
   port: ${JAVA_API_PORT:8081}
