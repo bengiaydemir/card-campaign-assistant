@@ -54,6 +54,7 @@ The project is built **secure by design**: see [Security](#security) and the
 | 2 | Users, JWT login, each user's own cards, rate limiting | ✅ |
 | 3 | LLM adapter: free text → structured purchase (rule-based mock + local Ollama model) | ✅ |
 | 4 | Simple one-page frontend | ✅ |
+| 5 | Java port: the engine in plain Java, and a read-only Spring Boot API over the same database ([`backend-java/`](backend-java)) | ✅ |
 
 **Future work** (designed, not scheduled): a worker that collects campaign pages and extracts
 their rules with the LLM (SSRF and robots.txt controls are in the
@@ -74,9 +75,11 @@ flowchart LR
         migrate["migrate<br/>alembic upgrade head<br/>(one-shot)"]
         db[("db<br/>PostgreSQL 18")]
         ollama["ollama<br/>local model<br/>(optional profile)"]
+        apijava["api-java<br/>Spring Boot, read-only<br/>(optional profile)"]
     end
 
     api -->|app role| db
+    apijava -->|reader role| db
     worker -->|app role| db
     dbinit -->|admin role| db
     migrate -->|migrator role| db
@@ -139,6 +142,12 @@ To load the development seed data (real campaigns from `backend/seed/*.yaml`, re
 from the banks' pages; they expire): `docker compose run --rm api python -m app.db.seed`. It
 runs as the app role, can be repeated safely and never deletes anything. The production image
 does not contain the seed files.
+
+**The Java service** (optional): `docker compose --profile java up --build` also starts
+`api-java` on http://localhost:8081, the same catalog and recommendation endpoints served by
+Spring Boot. It connects as `campaigns_reader`, a role that can only read the catalog and
+campaign tables, so it needs `DB_READER_PASSWORD` in `.env` (set in `.env.example`). See
+[`backend-java/README.md`](backend-java/README.md).
 
 ### Locally (without Docker)
 
@@ -254,7 +263,8 @@ Python 3.12 · FastAPI · Pydantic v2 · pydantic-settings · SQLAlchemy 2 (asyn
 Alembic · PostgreSQL 18 · uv · Ruff · mypy (strict) · pytest + pytest-asyncio + coverage ·
 pre-commit · Docker (multi-stage) · GitHub Actions · Dependabot · gitleaks · pip-audit ·
 Grype · zizmor · frontend: plain HTML, CSS and JavaScript (no build step, no npm) served by
-unprivileged nginx
+unprivileged nginx · Java service: Java 25 · Spring Boot 4 (Web MVC, Data JPA, Validation,
+Actuator) · Hibernate 7 · HikariCP · Maven Wrapper · JUnit + AssertJ · Testcontainers
 
 ## Design decisions
 

@@ -7,6 +7,8 @@ PostgreSQL database as the Python app in [`backend/`](../backend).
 |---|---|
 | `com.cardcampaign.engine` | The engine, ported from `backend/app/engine`: plain Java 25, no framework, no database. |
 | `com.cardcampaign.catalog` | `GET /api/v1/categories`, `/merchants`, `/cards`: the same JSON as the Python API. |
+| `com.cardcampaign.recommendation` | `POST /api/v1/recommendations`: the same request, answer and 422 errors as the Python API, without the free-text and per-user parts. |
+| `com.cardcampaign.api` | Error responses in the Python API's shape, and the same security headers. |
 
 ## Read-only by design
 
@@ -41,3 +43,20 @@ rendered as SQL. CI fails when it is out of date. After a new migration, regener
 ```bash
 uv run alembic upgrade head --sql 2>/dev/null | tr -d '\r' > ../backend-java/src/test/resources/schema.sql
 ```
+
+## Run with Docker Compose
+
+From the repository root:
+
+```bash
+docker compose --profile java up --build      # api-java on http://localhost:8081
+```
+
+`.env` must set `DB_READER_PASSWORD` (`.env.example` does); `db-init` then creates the
+`campaigns_reader` role. The image follows the rules of the Python one: a multi-stage build,
+base images pinned by digest, the day's Alpine security updates, a non-root user, and in
+Compose a read-only root filesystem, no Linux capabilities and a memory limit.
+
+CI builds the image, scans it with Grype, starts it next to the Python API and checks that
+both serve the same catalog byte for byte. By hand, the two answered the same nine
+recommendation questions on the real seed data identically.
