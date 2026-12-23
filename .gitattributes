@@ -3,3 +3,5 @@
 * text=auto eol=lf
 *.png binary
 *.jpg binary
+# Windows batch files need CRLF.
+*.cmd text eol=crlf

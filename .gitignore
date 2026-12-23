@@ -19,3 +19,6 @@ htmlcov/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Java
+backend-java/target/
