@@ -5,8 +5,9 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from app.llm.names import named_in
 from app.llm.types import ParsedPurchase
-from app.services.purchase_text import Catalog, NotUnderstoodError, ground, named_in, resolve
+from app.services.purchase_text import Catalog, NotUnderstoodError, ground, resolve
 
 CATALOG = Catalog(categories={"Market": 1, "Giyim": 2}, merchants={"Migros": 10, "Mavi": 20})
 

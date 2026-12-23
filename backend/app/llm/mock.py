@@ -11,6 +11,7 @@ from typing import Literal
 
 from pydantic import ValidationError
 
+from app.llm.names import named_in, turkish_lower
 from app.llm.types import CatalogNames, ParsedPurchase, ParserError
 
 # "1.200", "1200", "1.200,50", "3 bin", followed by TL / lira / ₺.
@@ -22,20 +23,19 @@ _ONLINE = ("online", "internetten", "internet", "web", "uygulama")
 _IN_STORE = ("mağaza", "magaza", "dükkan", "şube", "yerinde")
 
 
-def turkish_lower(text: str) -> str:
-    """Lower case with Turkish rules: "I" is "ı" and "İ" is "i" ("IŞIK" -> "ışık")."""
-    return text.replace("I", "ı").replace("İ", "i").lower()
-
-
 class MockParser:
     async def parse(self, text: str, catalog: CatalogNames) -> ParsedPurchase:
         lowered = turkish_lower(text)
+        category = _first_name_in(lowered, catalog.categories)
+        # Words that name the category name nothing else: in "Service Groceries için", the
+        # "Service" is not the first word of a merchant called "Service Market".
+        rest = lowered.replace(turkish_lower(category), " ") if category else lowered
         try:
             return ParsedPurchase(
                 amount=_amount(text),
                 channel=_channel(lowered),
-                merchant=_first_name_in(lowered, catalog.merchants),
-                category=_first_name_in(lowered, catalog.categories),
+                merchant=_merchant(rest, catalog.merchants),
+                category=category,
             )
         except ValidationError as error:  # e.g. an amount beyond a request's limits
             raise ParserError("the answer is not a valid purchase") from error
@@ -59,6 +59,19 @@ def _channel(lowered: str) -> Literal["online", "in_store"] | None:
     if online == in_store:  # neither, or both: not decided by the text
         return None
     return "online" if online else "in_store"
+
+
+def _merchant(text: str, names: list[str]) -> str | None:
+    """The full name if the text has one, else a name whose first word the text has:
+    people write "Amazon'dan", not "Amazon.com.tr'den". The same rule as the grounding
+    check, so a merchant found here is never dropped there. Categories keep the full-name
+    rule: by first word, "online 3 bin TL ayakkabı" would be "Online Alışveriş"."""
+    full = _first_name_in(turkish_lower(text), names)
+    if full is not None:
+        return full
+    return next(
+        (name for name in sorted(names, key=len, reverse=True) if named_in(name, text)), None
+    )
 
 
 def _first_name_in(lowered: str, names: list[str]) -> str | None:

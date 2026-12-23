@@ -2,12 +2,13 @@ from decimal import Decimal
 
 import pytest
 
-from app.llm.mock import MockParser, turkish_lower
+from app.llm.mock import MockParser
+from app.llm.names import turkish_lower
 from app.llm.types import CatalogNames, ParsedPurchase, ParserError
 
 CATALOG = CatalogNames(
     categories=["Giyim", "Market", "Online Alışveriş"],
-    merchants=["Migros", "Mavi", "İstikbal"],
+    merchants=["Amazon.com.tr", "Migros", "Mavi", "İstikbal"],
 )
 
 
@@ -59,6 +60,41 @@ async def test_turkish_capital_i_matches() -> None:
 
 async def test_longest_name_wins() -> None:
     assert (await parse("online alışveriş 500 TL")).category == "Online Alışveriş"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("Amazon'dan 2.500 TL'lik kulaklık", id="first-word"),
+        pytest.param("AMAZON'dan kulaklık", id="first-word-upper-case"),
+        pytest.param("amazon.com.tr'den kulaklık", id="full-name"),
+    ],
+)
+async def test_merchant_by_its_first_word(text: str) -> None:
+    assert (await parse(text)).merchant == "Amazon.com.tr"
+
+
+async def test_first_word_must_start_a_word() -> None:
+    assert (await parse("Ramazon'dan 500 TL")).merchant is None
+
+
+async def test_words_of_the_category_name_no_merchant() -> None:
+    catalog = CatalogNames(categories=["Market"], merchants=["Market Plus"])
+
+    parsed = await MockParser().parse("market alışverişi 500 TL", catalog)
+
+    assert (parsed.merchant, parsed.category) == (None, "Market")
+
+
+async def test_merchant_by_its_first_word_beside_a_category() -> None:
+    parsed = await parse("Amazon'dan online alışveriş 500 TL")
+
+    assert (parsed.merchant, parsed.category) == ("Amazon.com.tr", "Online Alışveriş")
+
+
+async def test_category_is_not_found_by_its_first_word() -> None:
+    # "Online Alışveriş" starts with "online": a channel word, not the category.
+    assert (await parse("online 3 bin TL ayakkabı")).category is None
 
 
 async def test_unknown_names_are_left_out() -> None:
